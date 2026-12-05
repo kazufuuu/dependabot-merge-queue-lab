@@ -42,7 +42,7 @@ Dependabot（GitHub の機能）が、使っているライブラリや道具の
 | cooldown | 公開から 7 日たつまで、そのバージョンを取り込まない決まり。セキュリティアップデートには置かない |
 | Dependabot 用の Dockerfile | `dependabot/Dockerfile`。Dependabot に新しいバージョンを見つけさせるためだけのファイル。バージョンを管理する場所ではない。中身は、機械が `.python-version` などに揃える |
 | GitHub App（App） | この仕組み専用の、機械のアカウントにあたるもの。条件を満たした PR を承認して、マージキューに入れる。人のアカウントではない |
-| 所有者、team | `.github/CODEOWNERS` に書いた、ファイルの責任者。このリポジトリでは、1 つの team（GitHub 上のメンバーの集まり）が、すべてのファイルの所有者になっている |
+| 所有者 | `.github/CODEOWNERS` に書いた、ファイルの責任者。このリポジトリでは、1 人（`kazufusa`）が、すべてのファイルの所有者になっている |
 | 組織の所有者 | GitHub の organization の owner。設定の反映（`apply-settings`）や、App の作成を行う。上の「所有者」（ファイルの責任者）とは別 |
 
 ## メンバー向け
@@ -90,7 +90,7 @@ Dependabot（GitHub の機能）が、使っているライブラリや道具の
 - 自分に依頼された PR: `https://github.com/pulls/review-requested`
 - このリポジトリの、人が判断する PR: PR の一覧を `is:open label:needs-review` で絞り込む
 
-レビュワーは、所有者の team の中から 1 人が自動で割り振られます。
+レビューの依頼は、CODEOWNERS の所有者に付きます。所有者が複数なら、全員に付きます。
 
 ### レビューの進め方
 
@@ -257,15 +257,14 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | `.github/workflows/actions.lock` | workflow が使う action を、コミットで固定する |
 | `.github/repo-settings/` | リポジトリの設定、ruleset、GitHub App を用意するスクリプト |
 | GitHub App | 承認、マージキューへの投入、バージョンを写すコミット、セキュリティアップデートの PR を行う主体 |
-| ruleset（`main`、`owners-lockfiles`、`owners-others`、`tags`） | main とタグの保護。App が所有者のレビューなしで通せるのは、ロックファイルだけ |
+| ruleset（`main`、`owners`、`tags`） | main とタグの保護。所有者のレビューの規則から外すのは、自動マージの App だけ |
 
 ### 変えられる点
 
 | 変えたいこと | 変え方 |
 |---|---|
 | 開発用の依存の minor を自動にする | リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にする |
-| レビュワーの人数 | `.github/scripts/policy.json` の `review_count` を変え、`uv run just apply-settings <owner>/<repo>` を動かす |
-| 所有者 | team のメンバーを変える |
+| 所有者 | `.github/CODEOWNERS` の `*` の行を書き換える |
 | マージに要る承認の数 | `.github/repo-settings/ruleset.json` の `required_approving_review_count` を変え、`uv run just apply-settings <owner>/<repo>` を動かす |
 | cooldown | `.github/dependabot.yml` の `cooldown` の `default-days` |
 | 同時に開く PR の上限 | `.github/dependabot.yml` の `open-pull-requests-limit` |
@@ -283,7 +282,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | 値 | 書いてある場所 |
 |---|---|
 | 組織名、リポジトリ名 | `.github/dependabot.yml` には無い。`uv run just apply-settings <owner>/<repo>` の引数で渡す。文書の中のリンクは `kazufuuu/dependabot-merge-queue-lab` |
-| team の名前（`reviewers`） | `.github/CODEOWNERS`（`* @kazufuuu/reviewers`）、`.github/scripts/policy.json` の `review_team` |
+| 所有者（`kazufusa`） | `.github/CODEOWNERS`（`* @kazufusa`） |
 | App の名前（`kazufuuu-dependabot-automerge`） | `.github/scripts/policy.json` の `app`。`.github/repo-settings/create-app.py` の既定は `<owner>-dependabot-automerge` |
 | 担当者（`kazufusa`） | `.github/dependabot.yml` の `assignees`（6 か所） |
 | ディレクトリの構成（`/api`、`/web`、`/infra`、`packages/*`） | `.github/dependabot.yml`、`justfile`、`.github/workflows/ci.yml`、`pyproject.toml` |

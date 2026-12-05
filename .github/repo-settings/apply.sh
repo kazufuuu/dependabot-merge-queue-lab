@@ -28,11 +28,11 @@ gh api -X PUT "repos/$repo/vulnerability-alerts"
 gh api -X PUT "repos/$repo/automated-security-fixes"
 
 # main の保護と、タグの保護。タグは管理者だけが作れる。
-# 所有者のレビューを求める ruleset は、team と App の ID が要るので、その場で作る。
+# 所有者のレビューを求める ruleset は、App の ID が要るので、その場で作る。
 generated="$(mktemp -d)"
 trap 'rm -rf "$generated"' EXIT
 python3 "$dir/owner_rulesets.py" "$repo" "$generated"
-for file in "$dir/ruleset.json" "$dir/ruleset-tags.json" "$generated"/ruleset-owners-*.json; do
+for file in "$dir/ruleset.json" "$dir/ruleset-tags.json" "$generated"/ruleset-owners.json; do
   name="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["name"])' "$file")"
   id="$(gh api "repos/$repo/rulesets" --jq ".[] | select(.name == \"$name\") | .id")"
   if [ -n "$id" ]; then
@@ -41,15 +41,4 @@ for file in "$dir/ruleset.json" "$dir/ruleset-tags.json" "$generated"/ruleset-ow
     gh api -X POST "repos/$repo/rulesets" --input "$file" >/dev/null
   fi
 done
-# レビューの依頼を、team の中の決めた人数に割り振る。人数は .github/scripts/policy.json の review_count。
-team="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["review_team"])' "$dir/../scripts/policy.json")"
-count="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["review_count"])' "$dir/../scripts/policy.json")"
-team_id="$(gh api graphql -f query='query($org: String!, $team: String!) { organization(login: $org) { team(slug: $team) { id } } }' \
-  -f org="${repo%%/*}" -f team="$team" --jq '.data.organization.team.id')"
-gh api graphql -f query='mutation($id: ID!, $count: Int!) {
-  updateTeamReviewAssignment(input: {id: $id, enabled: true, algorithm: LOAD_BALANCE, teamMemberCount: $count, notifyTeam: false}) {
-    team { reviewRequestDelegationMemberCount }
-  }
-}' -f id="$team_id" -F count="$count" >/dev/null
-
 echo "applied to $repo"

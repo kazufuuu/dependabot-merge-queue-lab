@@ -74,23 +74,22 @@ patch、minor、major は、更新の対象として名指しされた依存（�
 
 ### 所有者
 
-`.github/CODEOWNERS` で、すべてのファイルに所有者（team `kazufuuu/reviewers`）を付けています。
-所有者のレビューは、ruleset の 2 つの規則で必須にしています。
+`.github/CODEOWNERS` で、すべてのファイルに個人の所有者（`kazufusa`）を付けています。ロックファイルも含みます。
+所有者のレビューは、ruleset `owners` で必須にしています。
 
-| ruleset | 対象のファイル | 対象から外す主体 |
+| ruleset | 求めること | 対象から外す主体 |
 |---|---|---|
-| `owners-lockfiles` | ロックファイル（`uv.lock`、`package-lock.json`、`.terraform.lock.hcl`） | 自動マージの App |
-| `owners-others` | ロックファイル以外の全部 | なし |
+| `main` | PR、承認 1 件、必須のチェック、マージキュー | なし |
+| `owners` | 所有者のレビュー | 自動マージの App |
 
-App が所有者のレビューなしで通せるのは、ロックファイルだけを変える PR に限られます。
+App は CODEOWNERS の所有者になれません。そのため、所有者のレビューの規則から App を外しています。
+App が所有者のレビューなしで通すのは、ロックファイルだけを変える Dependabot の PR です。
+この絞り込みは、振り分けの判定が行います。ruleset はファイルで区別できないので、GitHub 側の歯止めはありません。
 人が出した PR は、ロックファイルだけの変更でも、所有者の承認が要ります。
-必須のチェック、マージキュー、承認 1 件の規則（`main`）には、対象から外す主体がいません。App もこの 3 つを通します。
-
-歯止めは 2 段あります。1 段目は振り分けの判定で、変わったファイルがロックファイルだけであることを確かめます。
-2 段目は上の ruleset で、判定を通さずに App のトークンを直接使っても、GitHub が拒否します。
+必須のチェック、マージキュー、承認 1 件には、対象から外す主体がいません。App もこの 3 つを通します。
 
 対象から外す指定は、`exempt`（その主体には規則を当てない）です。
-`always`（迂回を許す）では、マージキューに入れる操作が「team の承認待ち」で拒否されました。
+`always`（迂回を許す）では、マージキューに入れる操作が承認待ちで拒否されました。
 
 ### PR のまとめ方
 
@@ -172,22 +171,20 @@ CI が終わったとき、毎時、手動の 3 通りで動きます。判定�
 
 ### レビューの依頼
 
-人が見る PR には、レビュワーを 1 人だけ付けます。所有者の全員には依頼しません。
+レビューの依頼は、CODEOWNERS の所有者に付きます。team は使いません。
 
-- CODEOWNERS の所有者は team（`kazufuuu/reviewers`）です。すべてのファイルに所有者がいるので、どの PR にも GitHub が team への依頼を付けます
-- team の code review assignment が、依頼を team の中の 1 人に割り振ります。方式は load balance（直近の依頼が少ない人に回す）です。team の全員には通知しません
-- 自動でマージされる patch の PR にも、開いた時点で依頼が付きます。数分でマージされるので、レビュワーは何もしなくて構いません
-- 休みの人は、GitHub のステータスを Busy にすると、割り振りから外れます。team の設定画面の Code review で、外す人を指定することもできます
+- CODEOWNERS の所有者は個人（`kazufusa`）です。すべてのファイルに所有者がいるので、どの PR にも GitHub が所有者への依頼を付けます
+- 所有者を複数書くと、書いた全員に依頼が付きます。割り振りはしません
+- 自動でマージされる patch の PR にも、開いた時点で依頼が付きます。数分でマージされるので、何もしなくて構いません
 
-人数と承認の数は、別の設定です。
+所有者と承認の数は、別の設定です。
 
 | 変えたいこと | 変える場所 |
 |---|---|
-| 割り振る人数 | `.github/scripts/policy.json` の `review_count`。`.github/repo-settings/apply.sh` が team の設定に反映する |
+| 所有者を増やす、減らす | `.github/CODEOWNERS` の `*` の行 |
 | マージに要る承認の数 | `.github/repo-settings/ruleset.json` の `required_approving_review_count` |
-| 所有者を増やす、減らす | team のメンバーを変える |
 
-2 人に割り振っても、承認の数が 1 のままなら、どちらか 1 人の承認で通ります。
+所有者を 2 人書いても、承認の数が 1 のままなら、どちらか 1 人の承認で通ります。
 
 ### 通知
 
@@ -201,7 +198,7 @@ GitHub の受信箱では、PR 1 本が通知 1 件にまとまります。こ�
 | 届く相手 | 理由 | 自動でマージされる PR での数 |
 |---|---|---|
 | `.github/dependabot.yml` の `assignees` に書いた人 | 担当の割り当て（`assign`） | 週に最大 17 件。セキュリティアップデートの patch が出た週は、その本数が加わる |
-| 割り振られたレビュワー | レビューの依頼（`review_requested`） | 同じ。team の中で回るので、1 人あたりは人数で割った数になる |
+| CODEOWNERS の所有者 | レビューの依頼（`review_requested`） | 同じ。所有者が複数なら、全員に届く |
 
 週に最大 17 件は、設定から出した上限です。ロックファイルだけが変わりうる依存の数（uv の直下 7、`/api` 4、npm 4、Terraform 2）で、全部に patch の更新が出た週の数です。
 自動でマージの実物の例は、[PR #108](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/108) と [PR #109](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/109)（ruff の patch。App が承認し、merge_group の CI が通ってマージ。PR から約 3 分）です。累計の本数は、手で書くと古くなるので、`dependabot-stats` の出力で見ます。メールの通数は確かめていません。
@@ -570,10 +567,10 @@ minor や major を上げるなど、人が意図してバージョンを変え�
 ## 設定の反映
 
 `uv run just apply-settings <owner>/<repo>` が、リポジトリの設定、environment、ruleset を反映します。中身は `.github/repo-settings/apply.sh` です。
-ruleset は 4 つです。
+ruleset は 3 つです。
 
 - `main`: main の保護（`.github/repo-settings/ruleset.json`）。PR、承認 1 件、必須のチェック、マージキュー
-- `owners-lockfiles` と `owners-others`: 所有者のレビュー。`.github/repo-settings/owner_rulesets.py` が、`.github/scripts/policy.json` のロックファイルの名前、team、App から作る
+- `owners`: 所有者のレビュー。`.github/repo-settings/owner_rulesets.py` が、`.github/scripts/policy.json` の App を対象から外して作る
 - `tags`: タグの保護（`.github/repo-settings/ruleset-tags.json`）
 
 GitHub App は `.github/repo-settings/create-app.py` で用意します。手順は [docs/github-app.md](docs/github-app.md) にあります。
@@ -593,5 +590,5 @@ App の作成をほかの部門に頼むときの依頼書は [docs/app-request.
 - Dependabot は、依存ごとに最新のバージョンだけを提案します。範囲を超えるバージョンが出ている依存では、範囲の中の patch は提案されません
 - uv の方針は、Dependabot のライブラリ判定に頼っています。同じ名前のパッケージが PyPI に登録されると、判定が変わることがあります
 - 人が 1 人だけの組織では、ruleset を入れたあとに main を変える手段がありません。自分の PR を自分で承認できないためです。この検証では、main の変更のたびに ruleset を一時的に無効にしました
-- App は CODEOWNERS の所有者になれません。App が通せるのは、ロックファイルだけを変える PR です。ロックファイルの所有者のレビューを、App にだけ求めない設定にしています
+- App は CODEOWNERS の所有者になれません。所有者のレビューの規則から、App を外しています。App が通す PR をロックファイルだけに絞るのは、振り分けの判定だけです
 - 自動でマージされる patch の PR でも、レビュワーに依頼の通知が届きます。CODEOWNERS の依頼は PR を開いた時点で付くので、止められません

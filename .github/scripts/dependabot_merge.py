@@ -52,8 +52,6 @@ DEPENDABOT_COMMITTER = "dependabot[bot]"  # コミットの作者
 
 @dataclass(frozen=True)
 class Policy:
-    review_team: str
-    review_count: int
     required_check: str
     ci_workflow: str
     lockfiles: tuple[str, ...]
@@ -94,8 +92,6 @@ def load_policy(env: dict[str, str] | None = None) -> Policy:
     env = os.environ if env is None else env
     raw = json.loads(POLICY_PATH.read_text())
     return Policy(
-        review_team=raw["review_team"],
-        review_count=raw["review_count"],
         required_check=raw["required_check"],
         ci_workflow=raw["ci_workflow"],
         lockfiles=tuple(raw["lockfiles"]),
@@ -390,7 +386,7 @@ def fetch_pull_requests(repo: str, policy: Policy) -> list[dict]:
 def apply_triage(plan: Plan, repo: str) -> None:
     """ラベルとコメントを付ける。GITHUB_TOKEN で行う。
 
-    レビューの依頼は、GitHub が CODEOWNERS の team に付ける。ここからは依頼しない。
+    レビューの依頼は、GitHub が CODEOWNERS の所有者に付ける。ここからは依頼しない。
     """
     number = str(plan.number)
     for label in plan.remove_labels:
@@ -479,7 +475,7 @@ def main() -> int:
         return 2
     repo = os.environ["GITHUB_REPOSITORY"]
     policy = load_policy()
-    print(f"policy: dev_minor={policy.dev_minor} review_team={policy.review_team}")
+    print(f"policy: dev_minor={policy.dev_minor}")
     token = None
     failed = False
     to_merge = 0

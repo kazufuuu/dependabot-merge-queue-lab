@@ -1,6 +1,5 @@
-# すべてのファイルに所有者を付ける。所有者は team にする。
-# team の code review assignment が、レビューの依頼を team の中の決めた人数に割り振る。
+# すべてのファイルに所有者を付ける。所有者は個人で書き、書いた全員にレビューの依頼が付く。
 #
-# 所有者のレビューを必須にするのは、ruleset（owners-lockfiles と owners-others）で行う。
-# ロックファイルだけを変える PR に限り、自動マージの App は所有者のレビューなしで通せる。
-* @kazufuuu/reviewers
+# 所有者のレビューは、ruleset owners で必須にする。自動マージの App だけを対象から外す。
+# App が所有者のレビューなしで通すのは、振り分けの判定を通った、ロックファイルだけの Dependabot の PR に限る。
+* @kazufusa

@@ -12,8 +12,6 @@ from dependabot_merge import (
 )
 
 POLICY = Policy(
-    review_team="reviewers",
-    review_count=1,
     required_check="all-green",
     ci_workflow="ci.yml",
     lockfiles=("uv.lock", "package-lock.json", ".terraform.lock.hcl"),
