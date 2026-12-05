@@ -39,9 +39,10 @@ infra:
     terraform validate
     terraform test
 
-# 仕組み（振り分け、バージョンの同期）のテストと、バージョンが揃っていることの確認
+# 仕組み（振り分け、バージョンの同期、GitHub の設定）のテストと、バージョンが揃っていることの確認
 automation:
     python3 -m unittest discover -s .github/scripts
+    python3 -m unittest discover -s .github/repo-settings
     python3 .github/scripts/versions.py check
 
 # 本番の API のイメージをビルドする（引数は docker build に渡る。例: just image -t api）
@@ -81,9 +82,13 @@ lock-actions:
     gh actions-lock
     gh actions-lock --verify
 
-# リポジトリの設定、environment、ruleset を反映する（組織の所有者が動かす。例: just apply-settings owner/repo）
-apply-settings repo:
-    .github/repo-settings/apply.sh {{ repo }}
+# GitHub の設定と .github/repo-settings/settings.json の差を表示する（例: just settings-plan owner/repo）
+settings-plan repo:
+    python3 .github/repo-settings/settings.py plan {{ repo }}
+
+# GitHub の設定を .github/repo-settings/settings.json に合わせる。書いていないラベル、変数、ruleset、team は消す（組織の所有者が動かす。例: just settings-apply owner/repo）
+settings-apply repo:
+    python3 .github/repo-settings/settings.py apply {{ repo }}
 
 # リリースの SBOM から、パッケージのバージョンを調べる。例: uv run just sbom-find v0.0.1 openssl
 # Release に添付した 2 つの SBOM（イメージの中身＝OS と Python、フロントの本番の依存）の両方を見る。

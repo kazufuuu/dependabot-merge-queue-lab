@@ -15,7 +15,7 @@ patch の更新はテストが通れば自動でマージし、それ以外は�
 |---|---|---|
 | `.github/workflows/`、`.github/dependabot.yml`、`.github/CODEOWNERS` | 仕組みの設定と workflow | 仕組みそのもの |
 | `.github/scripts/` | 仕組みを動かすスクリプトと、そのテスト。uv のプロジェクトではない。python3 だけで動く | 仕組みそのもの |
-| `.github/repo-settings/` | GitHub のリポジトリの設定（ruleset、environment など）を、ファイルに書き留めたもの。GitHub が自動で読むわけではない。組織の所有者が `uv run just apply-settings` を動かして反映する。ふだんの開発では触らない | 仕組みそのもの |
+| `.github/repo-settings/` | GitHub の設定（ruleset、environment、ラベル、権限など）のあるべき値を書いたファイルと、それを反映するスクリプト。GitHub が自動で読むわけではない。組織の所有者が `uv run just settings-apply` を動かして反映する。ふだんの開発では触らない | 仕組みそのもの |
 | `dependabot/Dockerfile` | Dependabot 用の Dockerfile。バージョンを管理する場所ではない。`.github` の下には置けない（Dependabot が、`.github` の下の Dockerfile を変える PR を作れなかった） | 仕組みそのもの |
 | `justfile`、`docs/` | 作業の入口と文書 | 仕組みそのもの |
 | `.python-version`、`.node-version`、`infra/versions.tf`、`uv.lock`、`api/uv.lock` | バージョンの管理場所とロックファイル。開発者が見るファイル | 見本の値だが、仕組みが決まったパスで読む。`.github/scripts/versions.py` が参照する |
@@ -84,7 +84,7 @@ patch、minor、major は、更新の対象として名指しされた依存（�
 
 App は CODEOWNERS の所有者になれません。そのため、所有者のレビューの規則から App を外しています。
 App が所有者のレビューなしで通すのは、ロックファイルだけを変える Dependabot の PR です。
-この絞り込みは、振り分けの判定が行います。ruleset はファイルで区別できないので、GitHub 側の歯止めはありません。
+この絞り込みは、振り分けの判定で行います。ruleset でファイルごとにレビューを求める規則（`required_reviewers`）には、team しか指定できません。個人の所有者では使えないので、GitHub 側の歯止めはありません。
 人が出した PR は、ロックファイルだけの変更でも、所有者の承認が要ります。
 必須のチェック、マージキュー、承認 1 件には、対象から外す主体がいません。App もこの 3 つを通します。
 
@@ -105,7 +105,7 @@ PR にまとめるのは、バージョンが連動するライブラリ群だ�
 - minor のグループの PR が人の判断を待っている間、patch の PR が出なくなりました（[実行 43682150672](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/43682150672)。ログは「Adding dependencies as handled」「Skipping hashicorp/null in group patch as it has already been handled by a previous group」）。エラーは出ません
 - グループをやめると、minor の PR が開いたままでも、patch の PR が出て、自動でマージされました（[PR #79](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/79)、[PR #85](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/85)、[PR #87](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/87)）
 
-開発用の依存の minor を自動マージの対象に足すときは、リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にします。
+開発用の依存の minor を自動マージの対象に足すときは、リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にします。変数は `.github/repo-settings/settings.json` の `variables` に書き、`uv run just settings-apply <owner>/<repo>` で反映します。
 振り分けは、グループの名前を見ません。種別と依存の種類を、Dependabot が署名したコミットのメッセージから読みます。
 
 セキュリティアップデートのメタデータには、種別が書かれません。
@@ -175,14 +175,14 @@ CI が終わったとき、毎時、手動の 3 通りで動きます。判定�
 
 - CODEOWNERS の所有者は個人（`kazufusa`）です。すべてのファイルに所有者がいるので、どの PR にも GitHub が所有者への依頼を付けます
 - 所有者を複数書くと、書いた全員に依頼が付きます。割り振りはしません
-- 自動でマージされる patch の PR にも、開いた時点で依頼が付きます。数分でマージされるので、何もしなくて構いません
+- 自動でマージされる patch の PR にも、開いた時点で依頼が付きます。数分でマージされるので、所有者は何もしなくて構いません
 
-所有者と承認の数は、別の設定です。
+所有者の人数と、マージに要る承認の数は、別の設定です。
 
 | 変えたいこと | 変える場所 |
 |---|---|
 | 所有者を増やす、減らす | `.github/CODEOWNERS` の `*` の行 |
-| マージに要る承認の数 | `.github/repo-settings/ruleset.json` の `required_approving_review_count` |
+| マージに要る承認の数 | `.github/repo-settings/ruleset.json` と `.github/repo-settings/ruleset-owners.json` の `required_approving_review_count`。2 つの値を揃える |
 
 所有者を 2 人書いても、承認の数が 1 のままなら、どちらか 1 人の承認で通ります。
 
@@ -566,11 +566,36 @@ minor や major を上げるなど、人が意図してバージョンを変え�
 
 ## 設定の反映
 
-`uv run just apply-settings <owner>/<repo>` が、リポジトリの設定、environment、ruleset を反映します。中身は `.github/repo-settings/apply.sh` です。
+GitHub の設定は、`.github/repo-settings/settings.json` に書いて管理します。
+settings.json に書いた項目は、画面で変えても、次の反映で settings.json の値に戻ります。変えるときは settings.json を書き換えます。
+
+| レシピ | すること |
+|---|---|
+| `uv run just settings-plan <owner>/<repo>` | 今の設定と settings.json の差を表示する。何も変えない。差があるか、手で登録するものが足りなければ、終了コード 2 を返す |
+| `uv run just settings-apply <owner>/<repo>` | 差を反映する。settings.json に書いていないラベル、リポジトリ変数、ruleset、組織の team は消す |
+
+中身は `.github/repo-settings/settings.py` で、Python の標準ライブラリと `gh` だけで動きます。
+settings.json で管理しているものは次のとおりです。
+
+| 項目 | settings.json の場所 |
+|---|---|
+| マージの方式、auto-merge の許可、マージ後のブランチの削除 | `repository` |
+| Dependabot alerts、Dependabot のセキュリティアップデート、secret scanning | `security` |
+| Actions の利用、workflow の権限、「GitHub Actions による PR の承認」 | `actions` |
+| 組織の workflow の権限、組織の team | `organization` |
+| environment と、それを使えるブランチ | `environments` |
+| リポジトリ変数 | `variables` |
+| ラベル | `labels` |
+| ruleset | `rulesets` に、ruleset のファイルの名前を並べる |
+
+組織の team は使わないので、`organization` の `teams` は空にしています。
+environment の変数と secret は、値をファイルに置けません。settings.json には名前だけを書きます。GitHub に登録されていなければ、plan と apply が知らせます。
+environment は自動では消しません。消すと、中の secret も消えるためです。
+
 ruleset は 3 つです。
 
 - `main`: main の保護（`.github/repo-settings/ruleset.json`）。PR、承認 1 件、必須のチェック、マージキュー
-- `owners`: 所有者のレビュー。`.github/repo-settings/owner_rulesets.py` が、`.github/scripts/policy.json` の App を対象から外して作る
+- `owners`: 所有者のレビュー（`.github/repo-settings/ruleset-owners.json`）。自動マージの App を、名前（`app`）で対象から外す。反映のときに、名前を App の ID に置き換える
 - `tags`: タグの保護（`.github/repo-settings/ruleset-tags.json`）
 
 GitHub App は `.github/repo-settings/create-app.py` で用意します。手順は [docs/github-app.md](docs/github-app.md) にあります。

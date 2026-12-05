@@ -13,7 +13,7 @@
 |---|---|---|
 | `.github/workflows/`、`.github/dependabot.yml`、`.github/CODEOWNERS` | 仕組みの設定と workflow | 仕組みそのもの |
 | `.github/scripts/` | 仕組みを動かすスクリプトと、そのテスト。uv のプロジェクトではない。python3 だけで動く | 仕組みそのもの |
-| `.github/repo-settings/` | GitHub のリポジトリの設定（ruleset、environment など）を、ファイルに書き留めたもの。GitHub が自動で読むわけではない。組織の所有者が `uv run just apply-settings` を動かして反映する。ふだんの開発では触らない | 仕組みそのもの |
+| `.github/repo-settings/` | GitHub の設定（ruleset、environment、ラベル、権限など）のあるべき値を書いたファイルと、それを反映するスクリプト。GitHub が自動で読むわけではない。組織の所有者が `uv run just settings-apply` を動かして反映する。ふだんの開発では触らない | 仕組みそのもの |
 | `dependabot/Dockerfile` | Dependabot 用の Dockerfile。バージョンを管理する場所ではない。`.github` の下には置けない（Dependabot が、`.github` の下の Dockerfile を変える PR を作れなかった） | 仕組みそのもの |
 | `justfile`、`docs/` | 作業の入口と文書 | 仕組みそのもの |
 | `.python-version`、`.node-version`、`infra/versions.tf`、`uv.lock` | バージョンの管理場所とロックファイル。開発者が見るファイル | 見本の値だが、仕組みが決まったパスで読む |
@@ -43,7 +43,7 @@ Dependabot（GitHub の機能）が、使っているライブラリや道具の
 | Dependabot 用の Dockerfile | `dependabot/Dockerfile`。Dependabot に新しいバージョンを見つけさせるためだけのファイル。バージョンを管理する場所ではない。中身は、機械が `.python-version` などに揃える |
 | GitHub App（App） | この仕組み専用の、機械のアカウントにあたるもの。条件を満たした PR を承認して、マージキューに入れる。人のアカウントではない |
 | 所有者 | `.github/CODEOWNERS` に書いた、ファイルの責任者。このリポジトリでは、1 人（`kazufusa`）が、すべてのファイルの所有者になっている |
-| 組織の所有者 | GitHub の organization の owner。設定の反映（`apply-settings`）や、App の作成を行う。上の「所有者」（ファイルの責任者）とは別 |
+| 組織の所有者 | GitHub の organization の owner。設定の反映（`settings-apply`）や、App の作成を行う。上の「所有者」（ファイルの責任者）とは別 |
 
 ## メンバー向け
 
@@ -263,17 +263,18 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 
 | 変えたいこと | 変え方 |
 |---|---|
-| 開発用の依存の minor を自動にする | リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にする |
+| 開発用の依存の minor を自動にする | `.github/repo-settings/settings.json` の `variables` に `"AUTOMERGE_DEV_MINOR": "true"` を書き、`uv run just settings-apply <owner>/<repo>` を動かす |
 | 所有者 | `.github/CODEOWNERS` の `*` の行を書き換える |
-| マージに要る承認の数 | `.github/repo-settings/ruleset.json` の `required_approving_review_count` を変え、`uv run just apply-settings <owner>/<repo>` を動かす |
+| GitHub の設定（ラベル、権限、environment など） | `.github/repo-settings/settings.json` を書き換え、`uv run just settings-plan <owner>/<repo>` で差を確かめてから、`uv run just settings-apply <owner>/<repo>` を動かす |
+| マージに要る承認の数 | `.github/repo-settings/ruleset.json` と `.github/repo-settings/ruleset-owners.json` の `required_approving_review_count` を揃えて変え、`uv run just settings-apply <owner>/<repo>` を動かす |
 | cooldown | `.github/dependabot.yml` の `cooldown` の `default-days` |
 | 同時に開く PR の上限 | `.github/dependabot.yml` の `open-pull-requests-limit` |
 | まとめるライブラリ群 | `.github/dependabot.yml` の `groups` に、名前の並び（`patterns`）で足す。更新の種類ではまとめない |
 | 更新の対象 | `.github/dependabot.yml` に設定を足す。Python や Node のようなランタイムを足すときは、Dependabot 用の `dependabot/Dockerfile` に `FROM` を足し、`.github/scripts/versions.py` に読み方を足す。出す更新の範囲（patch だけ、など）は、`ignore` で決める |
-| ロックファイルの種類 | `.github/scripts/policy.json` の `lockfiles` に足し、`uv run just apply-settings <owner>/<repo>` を動かす |
+| ロックファイルの種類 | `.github/scripts/policy.json` の `lockfiles` に足す |
 | イメージの種類（`slim` を別の種類に替える） | `.github/scripts/policy.json` の `image_variants` を書き換え、`dependabot/Dockerfile` の `FROM` のタグを同じ種類に書き換える。本番のイメージのビルドは、同じ設定から種類を取るので、書き換えは要らない。設定と `FROM` が食い違うと、CI の `automation` が落ちる。`slim` 以外の種類で Dependabot が PR を出すところは、確かめていない |
 
-`uv run just apply-settings` は、`.github/repo-settings/apply.sh` を呼びます。組織の所有者で、リポジトリの管理者でもある人が動かします。
+`uv run just settings-apply` は、`.github/repo-settings/settings.py` を呼びます。組織の所有者で、リポジトリの管理者でもある人が動かします。
 
 ### このリポジトリに固有の値
 
@@ -281,7 +282,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 
 | 値 | 書いてある場所 |
 |---|---|
-| 組織名、リポジトリ名 | `.github/dependabot.yml` には無い。`uv run just apply-settings <owner>/<repo>` の引数で渡す。文書の中のリンクは `kazufuuu/dependabot-merge-queue-lab` |
+| 組織名、リポジトリ名 | `.github/dependabot.yml` には無い。`uv run just settings-apply <owner>/<repo>` の引数で渡す。文書の中のリンクは `kazufuuu/dependabot-merge-queue-lab` |
 | 所有者（`kazufusa`） | `.github/CODEOWNERS`（`* @kazufusa`） |
 | App の名前（`kazufuuu-dependabot-automerge`） | `.github/scripts/policy.json` の `app`。`.github/repo-settings/create-app.py` の既定は `<owner>-dependabot-automerge` |
 | 担当者（`kazufusa`） | `.github/dependabot.yml` の `assignees`（6 か所） |
