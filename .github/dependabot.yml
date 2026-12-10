@@ -106,9 +106,6 @@ updates:
       # patch だけに絞ると、何も届かなくなる。
       - dependency-name: node
         update-types: ["version-update:semver-major"]
-      # 2026-12-11: 実験のために、Node の 24.23 以上を一時的に無視する。実験が終わったら、次の 2 行を消す。
-      - dependency-name: node
-        versions: [">= 24.23.0"]
       # Terraform は、patch、minor、major のどれも出す。
 
   - package-ecosystem: github-actions
