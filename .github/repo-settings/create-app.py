@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """自動マージ用の GitHub App を作り、鍵を environment に登録する。
 
-使い方: .github/repo-settings/create-app.py <owner>/<repo> [--name <App の名前>] [--port <番号>]
+使い方: uv run just settings-create-app <owner>/<repo> [--name <App の名前>] [--port <番号>]
 
-画面での操作は、ボタンを 2 回押すことと、install 先を選ぶことだけになる。
+画面での操作は、ボタンを 2 回押すことと、インストール先を選ぶことだけになる。
 1. 表示された URL を開き、ボタンを押す。GitHub の画面で App の作成を確かめる
-2. 続けて表示される install の画面で、対象のリポジトリだけを選ぶ
+2. 続けて表示されるインストールの画面で、対象のリポジトリだけを選ぶ
 
-App ID は environment の変数に、秘密鍵は environment の secret に、直接登録する。
-秘密鍵は、画面にもファイルにも出さない。
+App の権限、購読するイベント、公開するかどうか、Webhook の有無、説明は、settings.json の app から読む。
+settings.py plan も同じ宣言を読み、実物の App と比べる。
+
+App の ID は environment の変数に、秘密鍵は environment の secret に、直接登録する。
+秘密鍵は画面に出さない。インストールを確かめる API の署名のあいだだけ、自分だけが読める（権限 0600）
+一時ファイルに書き、署名が済むと消す。
 """
 
 from __future__ import annotations
@@ -26,11 +30,27 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
-ENVIRONMENT = "automerge"
-VARIABLE = "AUTOMERGE_APP_ID"
-SECRET = "AUTOMERGE_APP_PRIVATE_KEY"
-PERMISSIONS = {"contents": "write", "pull_requests": "write"}
+# App の宣言。settings.py と同じものを読む。
+APP = json.loads((Path(__file__).resolve().parent / "settings.json").read_text())["app"]
+ENVIRONMENT = APP["environment"]
+VARIABLE = APP["id_variable"]
+SECRET = APP["key_secret"]
+
+
+def manifest_for(repo: str, name: str, port: int) -> dict:
+    """GitHub に送る App の定義（manifest）を作る。"""
+    return {
+        "name": name,
+        "url": f"https://github.com/{repo}",
+        "description": APP["description"],
+        "public": APP["public"],
+        "hook_attributes": {"url": f"https://github.com/{repo}", "active": APP["webhook_active"]},
+        "redirect_url": f"http://localhost:{port}/callback",
+        "default_permissions": APP["permissions"],
+        "default_events": APP["events"],
+    }
 
 
 def gh(*args: str, input_text: str | None = None) -> str:
@@ -78,7 +98,7 @@ def app_jwt(app_id: int, private_key: str) -> str:
     return f"{unsigned}.{b64url(signature)}"
 
 
-def wait_for_code(port: int, post_url: str, manifest: dict, state: str) -> str:
+def wait_for_code(host: str, port: int, post_url: str, manifest: dict, state: str) -> str:
     """フォームのページを出し、GitHub から戻ってくる code を受け取る。"""
     received: dict[str, str] = {}
     page = f"""<!doctype html><meta charset="utf-8"><title>GitHub App の作成</title>
@@ -114,7 +134,7 @@ def wait_for_code(port: int, post_url: str, manifest: dict, state: str) -> str:
             else:
                 self.respond(404, "not found")
 
-    server = HTTPServer(("0.0.0.0", port), Handler)
+    server = HTTPServer((host, port), Handler)
     server.timeout = 1
     print(f"次の URL をブラウザで開き、ボタンを押してください: http://localhost:{port}/", flush=True)
     deadline = time.monotonic() + 1800
@@ -131,9 +151,21 @@ def main() -> int:
     parser.add_argument("repo", help="<owner>/<repo>")
     parser.add_argument("--name", help="App の名前。GitHub 全体で重ならないこと")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="待ち受けるアドレス。ブラウザから届かないときに 0.0.0.0 などへ変える",
+    )
     args = parser.parse_args()
     owner = args.repo.split("/")[0]
 
+    found = subprocess.run(
+        ["gh", "api", f"repos/{args.repo}/environments/{ENVIRONMENT}"], capture_output=True, text=True, check=False
+    )
+    if "HTTP 404" in found.stderr:
+        raise SystemExit(
+            f"environment {ENVIRONMENT} がありません。先に just settings-apply {args.repo} を動かしてください。"
+        )
     existing = gh("api", f"repos/{args.repo}/environments/{ENVIRONMENT}/secrets", "--jq", ".secrets[].name")
     if SECRET in existing.split():
         raise SystemExit(f"{SECRET} はすでに登録されています。作り直すときは、先に secret を消してください。")
@@ -141,25 +173,18 @@ def main() -> int:
     is_org = gh("api", f"users/{owner}", "--jq", ".type") == "Organization"
     state = secrets.token_urlsafe(16)
     base = f"https://github.com/organizations/{owner}/settings/apps/new" if is_org else "https://github.com/settings/apps/new"
-    manifest = {
-        "name": args.name or f"{owner}-dependabot-automerge",
-        "url": f"https://github.com/{args.repo}",
-        "description": "CI の通った patch の更新を承認し、マージキューに入れる",
-        "public": False,
-        "hook_attributes": {"url": f"https://github.com/{args.repo}", "active": False},
-        "redirect_url": f"http://localhost:{args.port}/callback",
-        "default_permissions": PERMISSIONS,
-        "default_events": [],
-    }
-    code = wait_for_code(args.port, f"{base}?state={state}", manifest, state)
+    manifest = manifest_for(args.repo, args.name or f"{owner}-dependabot-automerge", args.port)
+    code = wait_for_code(args.host, args.port, f"{base}?state={state}", manifest, state)
 
     # code は 1 時間で切れるので、すぐに App の情報と鍵に換える。
     app = api("POST", f"/app-manifests/{code}/conversions")
     gh("variable", "set", VARIABLE, "--env", ENVIRONMENT, "--repo", args.repo, "--body", str(app["id"]))
     gh("secret", "set", SECRET, "--env", ENVIRONMENT, "--repo", args.repo, input_text=app["pem"])
     print(f"App「{app['slug']}」を作り、{VARIABLE} と {SECRET} を environment {ENVIRONMENT} に登録しました。")
+    if app["slug"] != APP["slug"]:
+        print(f"注意: settings.json の app.slug は {APP['slug']} です。{app['slug']} に書き換えてください。")
 
-    print("次の URL を開き、Only select repositories で対象のリポジトリだけを選んで install してください:")
+    print("次の URL を開き、Only select repositories で対象のリポジトリだけを選んでインストールしてください:")
     print(f"  https://github.com/apps/{app['slug']}/installations/new", flush=True)
     deadline = time.monotonic() + 1800
     while True:
@@ -170,15 +195,15 @@ def main() -> int:
             if error.code != 404:
                 raise
         if time.monotonic() > deadline:
-            raise SystemExit("30 分待ちましたが、install を確かめられませんでした。install のあと、もう一度確かめてください。")
+            raise SystemExit("30 分待ちましたが、インストールを確かめられませんでした。インストールのあと、もう一度確かめてください。")
         time.sleep(5)
 
     token = api("POST", f"/app/installations/{installation['id']}/access_tokens", token=app_jwt(app["id"], app["pem"]))
     repos = api("GET", "/installation/repositories", token=token["token"])
     names = [repo["full_name"] for repo in repos["repositories"]]
-    print(f"install を確かめました。対象: {', '.join(names)}。権限: {installation['permissions']}")
+    print(f"インストールを確かめました。対象: {', '.join(names)}。権限: {installation['permissions']}")
     if names != [args.repo]:
-        print("注意: 対象のリポジトリが 1 つに絞られていません。App の install の設定を見直してください。")
+        print("注意: 対象のリポジトリが 1 つに絞られていません。App のインストールの設定を見直してください。")
         return 1
     return 0
 

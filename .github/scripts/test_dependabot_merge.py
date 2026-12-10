@@ -1,14 +1,21 @@
+import json
 import unittest
+from unittest import mock
 
+import dependabot_merge
 from dependabot_merge import (
     LABEL_AUTO,
     LABEL_HUMAN,
+    Plan,
     Policy,
+    apply_triage,
     check_state,
     classify,
+    fetch_pull_requests,
     normalize,
     parse_updated_dependencies,
     plan_for,
+    queue_removal,
 )
 
 POLICY = Policy(
@@ -43,8 +50,11 @@ def dep(name="zod", update="patch", group="patch", kind="direct:production") -> 
 
 def pr(**overrides) -> dict:
     base = {
+        "id": "PR_1",
         "number": 1,
         "head": "aaa",
+        "base": "main",
+        "default_branch": "main",
         "head_pushers": ["dependabot[bot]"],
         "labels": [],
         "commits": [
@@ -56,6 +66,7 @@ def pr(**overrides) -> dict:
         "check": "success",
         "in_merge_queue": False,
         "auto_merge_enabled": False,
+        "queue_removal": None,
     }
     return {**base, **overrides}
 
@@ -179,21 +190,33 @@ class ClassifyTest(unittest.TestCase):
     def test_too_many_files_is_human(self):
         self.assertFalse(classify(pr(files_truncated=True), POLICY).auto)
 
+    def test_base_other_than_default_branch_is_human(self):
+        # 書き込み権限のある人が base を替えた PR。App がそのブランチへ承認とマージをしない。
+        decision = classify(pr(base="release"), POLICY)
+        self.assertFalse(decision.auto)
+        self.assertIn("release", decision.reasons[0])
 
-def node(author: str, signature: dict | None) -> dict:
-    """GraphQL が返す PR の形。コミットの作者と署名だけを変えられる。"""
+
+def node(author: str, signature: dict | None, timeline: list[dict] | None = None) -> dict:
+    """GraphQL が返す PR の形（QUERY と同じ項目）。コミットの作者と署名、タイムラインを変えられる。"""
     commit = {"oid": "aaa", "message": message(dep()), "author": {"user": {"login": author}}, "signature": signature}
     return {
+        "id": "PR_1",
         "number": 1,
         "headRefOid": "aaa",
+        "headRefName": "dependabot/uv/zod",
+        "baseRefName": "main",
+        "baseRepository": {"defaultBranchRef": {"name": "main"}},
+        "isCrossRepository": False,
+        "author": {"__typename": "Bot", "login": "dependabot"},
         "labels": {"nodes": []},
-        "reviewRequests": {"nodes": []},
         "latestReviews": {"nodes": []},
         "commits": {"totalCount": 1, "nodes": [{"commit": commit}]},
         "statusCheckRollup": None,
         "files": {"totalCount": 1, "nodes": [{"path": "uv.lock"}]},
         "mergeQueueEntry": None,
         "autoMergeRequest": None,
+        "timelineItems": {"nodes": timeline or []},
     }
 
 
@@ -212,8 +235,69 @@ class SignatureTest(unittest.TestCase):
         self.assertFalse(self.signed("dependabot[bot]", None))
 
 
+class NormalizeTest(unittest.TestCase):
+    def test_base_and_queue_removal_are_read(self):
+        target = node("dependabot[bot]", None, [added(), removed("ci_failure")])
+        target["baseRefName"] = "release"
+        result = normalize(target, POLICY, {})
+        self.assertEqual((result["id"], result["base"], result["default_branch"]), ("PR_1", "release", "main"))
+        self.assertEqual(result["queue_removal"], "ci_failure")
+
+
+def force_pushed() -> dict:
+    return {"__typename": "HeadRefForcePushedEvent"}
+
+
+def added() -> dict:
+    return {"__typename": "AddedToMergeQueueEvent"}
+
+
+def removed(reason: str | None) -> dict:
+    return {"__typename": "RemovedFromMergeQueueEvent", "reason": reason}
+
+
+class QueueRemovalTest(unittest.TestCase):
+    """タイムラインから、今の head がキューから外されたままかを読む。"""
+
+    def test_no_queue_events(self):
+        self.assertIsNone(queue_removal([]))
+        self.assertIsNone(queue_removal([force_pushed()]))
+
+    def test_still_in_queue(self):
+        self.assertIsNone(queue_removal([added()]))
+
+    def test_removed_after_added(self):
+        self.assertEqual(queue_removal([force_pushed(), added(), removed("ci_failure")]), "ci_failure")
+
+    def test_reason_is_lowered(self):
+        self.assertEqual(queue_removal([added(), removed("CI_TIMEOUT")]), "ci_timeout")
+
+    def test_missing_reason_still_counts(self):
+        self.assertEqual(queue_removal([added(), removed(None)]), "不明")
+
+    def test_manual_removal(self):
+        self.assertEqual(queue_removal([added(), removed("manual")]), "manual")
+
+    def test_merged_is_not_a_removal(self):
+        # 実物のタイムラインで、マージされた PR に残る形。
+        self.assertIsNone(queue_removal([added(), removed("merged")]))
+
+    def test_removal_of_an_earlier_head_is_ignored(self):
+        self.assertIsNone(queue_removal([added(), removed("ci_failure"), force_pushed()]))
+
+    def test_removal_before_adding_the_current_head_is_ignored(self):
+        # push で前の head がキューから外れた記録が、force push の後に並んでも、今の head のものにしない。
+        self.assertIsNone(queue_removal([added(), force_pushed(), removed("manual")]))
+
+    def test_added_again_after_removal(self):
+        self.assertIsNone(queue_removal([added(), removed("manual"), added()]))
+
+    def test_removed_again_after_readding(self):
+        self.assertEqual(queue_removal([added(), removed("manual"), added(), removed("ci_failure")]), "ci_failure")
+
+
 def runtime_pr(**overrides) -> dict:
-    """Dependabot が Dependabot 用の Dockerfile の python を上げ、バージョンの同期が管理場所を積んだ PR。"""
+    """Dependabot が Dependabot 用の Dockerfile の python を上げ、バージョンの同期が管理場所の変更を足した PR。"""
     first = {
         "message": message(dep("python")),
         "author": "dependabot[bot]",
@@ -340,6 +424,34 @@ class PlanTest(unittest.TestCase):
         target = pr(labels=[LABEL_AUTO], approved_commits=["aaa"], in_merge_queue=True)
         self.assertTrue(plan_for(target, POLICY).is_noop())
 
+    def test_reserved_pr_with_approved_head_is_left_alone(self):
+        target = pr(labels=[LABEL_AUTO], approved_commits=["aaa"], auto_merge_enabled=True)
+        self.assertTrue(plan_for(target, POLICY).is_noop())
+
+    def test_reserved_pr_rebased_is_approved_again(self):
+        # auto-merge の予約だけが残ったまま rebase された。予約を外し、承認からやり直す。
+        target = pr(head="bbb", labels=[LABEL_AUTO], approved_commits=["aaa"], auto_merge_enabled=True)
+        plan = plan_for(target, POLICY)
+        self.assertTrue(plan.disable_auto_merge and plan.approve and plan.enqueue)
+
+    def test_reserved_pr_rebased_waits_for_ci(self):
+        target = pr(head="bbb", approved_commits=["aaa"], auto_merge_enabled=True, check="pending")
+        self.assertTrue(plan_for(target, POLICY).is_noop())
+
+    def test_human_pr_in_queue_is_dequeued(self):
+        # キューに入ったあとで、Dependabot 以外が head を押した。予約を外すだけでは、キューに残る。
+        target = pr(head_pushers=["mallory"], labels=[LABEL_AUTO], in_merge_queue=True, auto_merge_enabled=True)
+        plan = plan_for(target, POLICY)
+        self.assertTrue(plan.dequeue)
+        self.assertFalse(plan.approve or plan.enqueue)
+        self.assertEqual(plan.add_labels, [LABEL_HUMAN])
+
+    def test_human_pr_with_reservation_only_disables_auto_merge(self):
+        target = pr(head_pushers=["mallory"], auto_merge_enabled=True)
+        plan = plan_for(target, POLICY)
+        self.assertTrue(plan.disable_auto_merge)
+        self.assertFalse(plan.dequeue)
+
     def test_approved_but_unqueued_pr_is_requeued(self):
         # 承認済みで、キューにも auto-merge にも入っていない（投入が失敗した／外れた）。
         # CI は success なので、人に回さず、もう一度キューへの投入をやり直す。
@@ -353,12 +465,25 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(plan.approve and plan.enqueue)
         self.assertEqual(plan.remove_labels, [LABEL_HUMAN])
 
-    def test_failed_check_after_eject_goes_to_human(self):
-        # 本当にキューの CI で外れたときは、head の CI が success でなくなるので、人に回る。
-        target = pr(labels=[LABEL_AUTO], approved_commits=["aaa"], check="failure")
+    def test_removed_by_queue_ci_goes_to_human(self):
+        # マージキューの CI は別の SHA で動くので、キューで落ちても head のチェックは success のまま。
+        # タイムラインの外された記録を見て、入れ直さずに人に回す。
+        target = pr(labels=[LABEL_AUTO], approved_commits=["aaa"], queue_removal="ci_failure")
         plan = plan_for(target, POLICY)
         self.assertFalse(plan.approve or plan.enqueue)
         self.assertEqual(plan.add_labels, [LABEL_HUMAN])
+        self.assertIn("ci_failure", plan.comment)
+
+    def test_removed_by_hand_goes_to_human(self):
+        target = pr(labels=[LABEL_AUTO], approved_commits=["aaa"], queue_removal="manual")
+        plan = plan_for(target, POLICY)
+        self.assertFalse(plan.approve or plan.enqueue)
+        self.assertIn("手で外されました", plan.comment)
+
+    def test_readded_after_removal_is_left_alone(self):
+        # 人が外して入れ直した。キューに入っている間は、そのままにする。
+        target = pr(labels=[LABEL_AUTO], approved_commits=["aaa"], in_merge_queue=True, queue_removal=None)
+        self.assertTrue(plan_for(target, POLICY).is_noop())
 
     def test_new_head_after_rebase_starts_over(self):
         target = pr(head="bbb", labels=[LABEL_HUMAN], approved_commits=["aaa"])
@@ -382,9 +507,6 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(plan.remove_labels, [LABEL_AUTO])
         self.assertFalse(plan.approve or plan.enqueue)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 def rollup(*contexts):
@@ -431,3 +553,63 @@ class CheckStateTest(unittest.TestCase):
     def test_status_context_with_same_name_is_ignored(self):
         # 同じ名前の StatusContext（人が貼れる commit status）は、判定に使わない。
         self.assertEqual(check_state(rollup(status_context(), check_run("COMPLETED", "SUCCESS")), "all-green"), "success")
+
+
+def pr_node(branch: str) -> dict:
+    """fetch_nodes が返す、Dependabot の PR の形。"""
+    return {**node("dependabot[bot]", {"isValid": True, "wasSignedByGitHub": True}), "headRefName": branch}
+
+
+def workflow_run(branch: str, actor: str, repo: str = "owner/repo") -> dict:
+    return {"head_branch": branch, "head_repository": {"full_name": repo}, "actor": {"login": actor}}
+
+
+class FetchPullRequestsTest(unittest.TestCase):
+    def head_pushers(self, branch: str, *runs: dict) -> list[str]:
+        response = json.dumps({"total_count": len(runs), "workflow_runs": list(runs)})
+        with (
+            mock.patch.object(dependabot_merge, "fetch_nodes", return_value=[pr_node(branch)]),
+            mock.patch.object(dependabot_merge, "gh", return_value=response) as gh,
+        ):
+            pulls = fetch_pull_requests("owner/repo", POLICY)
+        self.assertNotIn("--jq", gh.call_args.args)
+        return pulls[0]["head_pushers"]
+
+    def test_runs_on_the_pr_branch_are_used(self):
+        self.assertEqual(self.head_pushers("dependabot/uv/zod", workflow_run("dependabot/uv/zod", "dependabot[bot]")), ["dependabot[bot]"])
+
+    def test_same_sha_on_another_branch_is_ignored(self):
+        # 同じ SHA を、人が別のブランチに push して CI を起こした。その実行は数えない。
+        runs = [workflow_run("dependabot/uv/zod", "dependabot[bot]"), workflow_run("copy", "someone")]
+        self.assertEqual(self.head_pushers("dependabot/uv/zod", *runs), ["dependabot[bot]"])
+
+    def test_same_branch_name_in_a_fork_is_ignored(self):
+        runs = [workflow_run("dependabot/uv/zod", "someone", repo="fork/repo")]
+        self.assertEqual(self.head_pushers("dependabot/uv/zod", *runs), [])
+
+    def test_branch_name_with_quotes_and_backslashes(self):
+        branch = 'dependabot/x" or true or "\\'
+        runs = [workflow_run(branch, "dependabot[bot]"), workflow_run("other", "someone")]
+        self.assertEqual(self.head_pushers(branch, *runs), ["dependabot[bot]"])
+
+
+class ApplyTriageTest(unittest.TestCase):
+    def test_dequeue_failure_does_not_stop_labels_and_comment(self):
+        plan = Plan(1, "人が見る", dequeue=True, remove_labels=[LABEL_AUTO], add_labels=[LABEL_HUMAN], comment="c")
+        calls = []
+
+        def fake_gh(*args, token=None):
+            calls.append(args)
+            if args[:2] == ("api", "graphql"):
+                raise RuntimeError("forbidden")
+            return ""
+
+        with mock.patch.object(dependabot_merge, "gh", side_effect=fake_gh), self.assertRaises(RuntimeError):
+            apply_triage(plan, pr(), "owner/repo")
+        self.assertIn("dequeuePullRequest", calls[0][3])
+        self.assertIn("id=PR_1", calls[0])
+        self.assertEqual([c[1] for c in calls[1:]], ["edit", "edit", "comment"])
+
+
+if __name__ == "__main__":
+    unittest.main()

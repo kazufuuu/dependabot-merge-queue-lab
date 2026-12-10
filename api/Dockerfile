@@ -1,5 +1,5 @@
-# 本番のイメージ。多段ビルド。Node でフロント（web/）をビルドし、その結果を Python の最終の段に入れる。
-# バージョンは、どれもビルドの引数で受け取る。Python は .python-version、Node は .node-version、
+# 本番のイメージ。マルチステージビルド。Node でフロントエンド（web/）をビルドし、その結果を Python の最終ステージに入れる。
+# バージョンは、どれもビルド引数で受け取る。Python は .python-version、Node は .node-version、
 # uv は uv.lock から、api/build.sh が渡す。イメージの種類（slim など）は policy.json の image_variants。
 # 引数を付け忘れると、FROM が成り立たずに失敗する。ビルドの context は、リポジトリの直下。
 ARG PYTHON_TAG
@@ -8,8 +8,8 @@ ARG UV_VERSION
 
 FROM astral/uv:${UV_VERSION} AS uv
 
-# フロントを Node でビルドする段。npm のライブラリ（date-fns、zod など）は、この段でだけ使う。
-# 最終の段に入れるのは、ビルドの結果（dist の静的なファイル）だけ。node_modules は入れない。
+# フロントエンドを Node でビルドするステージ。npm のライブラリ（date-fns、zod など）は、このステージでだけ使う。
+# 最終ステージに入れるのは、ビルドの結果（dist の静的なファイル）だけ。node_modules は入れない。
 FROM node:${NODE_TAG} AS ui
 WORKDIR /web
 COPY web/package.json web/package-lock.json web/.npmrc ./

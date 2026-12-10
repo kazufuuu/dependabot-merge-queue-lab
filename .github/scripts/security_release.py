@@ -1,6 +1,6 @@
 """Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。
 
-コンテナのイメージには、Dependabot のセキュリティアップデートが無い。Dependabot は、公式イメージの
+コンテナイメージには、Dependabot のセキュリティアップデートが無い。Dependabot は、公式イメージの
 新しいバージョンを、通常の更新として、cooldown のあとに出す。セキュリティアップデートだけは、
 この処理が、待たずに Dependabot 用の Dockerfile と管理場所を上げる PR を出す。
 
@@ -12,12 +12,12 @@
 
 uv は PyPI のパッケージなので、Dependabot のセキュリティアップデートが届く。ここでは扱わない。
 
-2 つの段に分かれている。鍵を持つのは open だけで、open は main のファイルしか読まない。
+2 つの job に分かれている。鍵を持つのは open だけで、open は main のファイルしか読まない。
 
   find  上げるバージョンを決める（鍵なし）。公式イメージがまだ公開されていないバージョンは、次の回に回す
   open  渡されたバージョンごとに、main のファイルを書き換えたブランチと PR を作る（鍵あり）。Python と Node は別の PR
 
-PR は App が出すので、自動マージの対象にならない。所有者のレビューが要る。
+PR は App が出すので、自動マージの対象にならない。コード所有者のレビューが要る。
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ def python_candidates(current: Version, tags: list[str]) -> list[Version]:
 
 
 def fixed_commits(vulnerability: dict) -> set[str]:
-    """勧告に書かれた、python/cpython の修正のコミットを返す。"""
+    """セキュリティアドバイザリに書かれた、python/cpython の修正のコミットを返す。"""
     return {
         event["fixed"]
         for affected in vulnerability.get("affected", [])
@@ -152,16 +152,22 @@ def osv_affecting(commit: str) -> list[dict]:
 
 
 def image_published(name: str, version: Version) -> bool:
-    """Docker Hub に、Dependabot 用の Dockerfile に書くタグのイメージがあるかを返す。"""
+    """Docker Hub に、Dependabot 用の Dockerfile に書くタグのイメージがあるかを返す。
+
+    404 のときだけ False を返す。ほかの失敗は、OSError か ValueError として投げる。
+    """
     image = versions.IMAGES[name]
     repository = image if "/" in image else f"library/{image}"
     tag = versions.tag(name, show(version))
     try:
-        fetch_json(HUB_TAG.format(repository=repository, tag=tag))
+        found = fetch_json(HUB_TAG.format(repository=repository, tag=tag))
     except urllib.error.HTTPError as error:
         if error.code == 404:
             return False
         raise
+    # 実物の応答は、タグの名前を name に持つ dict。
+    if not isinstance(found, dict) or found.get("name") != tag:
+        raise ValueError(f"Docker Hub の応答の形が違います: {tag}")
     return True
 
 
@@ -215,7 +221,16 @@ def find(repo: str, root: Path) -> None:
         version, reasons = found
         if branch_part(name, version) in proposed:
             print(f"{name}: {show(version)} の PR は、すでに出しています")
-        elif not image_published(name, version):
+            continue
+        # Docker Hub が失敗しても、ほかのランタイムは続ける。
+        try:
+            published = image_published(name, version)
+        except (OSError, ValueError) as error:
+            print(
+                f"::warning::{name}: {show(version)} の公式イメージを確かめられませんでした（次の回に試します）: {error}"
+            )
+            continue
+        if not published:
             print(f"::notice::{name}: {show(version)} の公式イメージが、まだ公開されていません。次の回に確かめます")
         else:
             print(f"{name}: {show(now)} から {show(version)} へ上げる PR を出します（{', '.join(reasons)}）")
@@ -239,7 +254,7 @@ def validate_target(target: dict, current: dict[str, str]) -> tuple[str, Version
         raise SyncError(f"{name}: {show(now)} から {show(version)} へは上げません")
     reasons = [str(reason) for reason in target.get("reasons", [])]
     if name != "node" and not all(ADVISORY.fullmatch(reason) for reason in reasons):
-        raise SyncError("勧告の番号の形が違います")
+        raise SyncError("セキュリティアドバイザリの番号の形が違います")
     return name, version, reasons
 
 
@@ -273,7 +288,7 @@ def changed_files(root: Path, name: str, version: Version) -> dict[str, str]:
 
 
 def open_pull_requests(repo: str, root: Path, targets: list[dict]) -> None:
-    """渡されたバージョンごとに、1 本ずつ PR を出す。どれも main から枝を切る。"""
+    """渡されたバージョンごとに、1 本ずつ PR を出す。どれも main からブランチを作る。"""
     current = versions.read_sources(root)
     changes = [validate_target(target, current) for target in targets]
     if not changes or len({name for name, _, _ in changes}) != len(changes):
@@ -285,15 +300,19 @@ def open_pull_requests(repo: str, root: Path, targets: list[dict]) -> None:
         title = f"deps: bump {name} from {current[name]} to {show(version)}（セキュリティアップデート）"
         body = pull_request_body(name, current[name], show(version), reasons)
         branch = BRANCH_PREFIX + branch_part(name, version)
-        # すでにその枝の PR が開いているなら、二重に出さない。
+        # すでにそのブランチの PR が開いているなら、二重に出さない。
         existing = gh("api", f"repos/{repo}/pulls?head={repo.split('/')[0]}:{branch}&state=open", "--jq", "length")
         if existing.strip() != "0":
             print(f"{name}: {branch} の PR は、すでに開いています")
             continue
-        commit = create_commit(repo, token, base, files, title)
-        # 枝を作る。前の回に枝だけ残っていたら、その枝を今のコミットに向け直す（PR 作成の失敗で孤立しないように）。
+        # ブランチがあるかを先に決めてから、コミットを作る。git/ref はブランチが無いと 404 を返すので、
+        # matching-refs の前方一致の結果から、名前が完全に一致するものを探す。
         ref = f"heads/{branch}"
-        if gh("api", f"repos/{repo}/git/ref/{ref}", "--jq", ".ref // \"\"").strip():
+        matched = gh("api", f"repos/{repo}/git/matching-refs/{ref}", "--jq", ".[].ref").split()
+        exists = f"refs/{ref}" in matched
+        commit = create_commit(repo, token, base, files, title)
+        # ブランチを作る。前の回にブランチだけ残っていたら、そのブランチを今のコミットに向け直す（PR 作成の失敗で孤立しないように）。
+        if exists:
             app_api(repo, token, f"git/refs/{ref}", {"sha": commit, "force": True}, method="PATCH")
         else:
             app_api(repo, token, "git/refs", {"ref": f"refs/{ref}", "sha": commit})
@@ -314,7 +333,8 @@ def main() -> int:
         else:
             print("usage: security_release.py [find|open]")
             return 2
-    except (SyncError, versions.VersionError, RuntimeError, ValueError, urllib.error.URLError) as error:
+    # urllib.error.URLError と TimeoutError は、OSError の子。
+    except (SyncError, versions.VersionError, RuntimeError, ValueError, OSError) as error:
         print(f"::error::{error}")
         return 1
     return 0

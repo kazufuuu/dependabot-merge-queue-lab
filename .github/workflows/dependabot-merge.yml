@@ -1,6 +1,7 @@
 name: dependabot-merge
 
 # 判定は常に main のバージョンで動かす。PR の中身は checkout しない。
+# 主な起動は ci の完了。毎時の予約実行は GitHub に間引かれ、1 日に数回しか動かないことがある。
 on:
   workflow_run:
     workflows: [ci]
@@ -59,6 +60,7 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
+      actions: read
     steps:
       - uses: actions/checkout@v6.0.3
         with:

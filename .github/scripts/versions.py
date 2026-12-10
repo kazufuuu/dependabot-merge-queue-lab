@@ -1,6 +1,6 @@
-"""ランタイムと道具のバージョンを、管理場所から読む。Dependabot 用の Dockerfile と揃える。
+"""ランタイムとツールのバージョンを、管理場所から読む。Dependabot 用の Dockerfile と揃える。
 
-バージョンの管理場所は、それぞれの道具が自分で読む場所に置く。
+バージョンの管理場所は、それぞれのツールが自分で読む場所に置く。
 
 - Python: .python-version（uv が読む。api/ からも、親のディレクトリのこのファイルが読まれる）
 - Node: .node-version（手元では fnm や nodenv などが読む。CI では setup-node が読む）
@@ -11,7 +11,7 @@ uv は、ここでは管理場所を持たない。ライブラリと同じく�
 手元の uv は、[tool.uv] required-version の下限より新しければよい。
 just（タスクランナー）も同じ。PyPI の rust-just を開発用の依存に書き、CI は uv.lock のバージョンを使う。
 
-1 点に固定できない場所が 2 つある。どちらも、Dependabot の uv の更新が失敗するため。
+1 つのバージョンに固定できない場所が 2 つある。どちらも、Dependabot の uv の更新が失敗するため。
 - requires-python: Dependabot は自分の Python（別の patch）で uv lock を動かす
 - [tool.uv] required-version（uv.toml でも同じ）: Dependabot は自分の uv で uv lock を動かす
 
@@ -41,7 +41,7 @@ TERRAFORM_FILE = "infra/versions.tf"
 UV_LOCK = "uv.lock"
 DOCKERFILES = (SENTINEL, "api/Dockerfile")
 
-# Dependabot 用の Dockerfile の FROM に書くイメージ。段の名前が、バージョンの名前になる。
+# Dependabot 用の Dockerfile の FROM に書くイメージ。ステージの名前が、バージョンの名前になる。
 IMAGES = {
     "python": "python",
     "node": "node",
@@ -90,7 +90,7 @@ def read_sources(root: Path) -> dict[str, str]:
     }
 
 
-# uv.lock からバージョンを読む道具。左が show で出す名前、右が PyPI のパッケージの名前。
+# uv.lock からバージョンを読むツール。左が show で出す名前、右が PyPI のパッケージの名前。
 LOCKED = {
     "uv": "uv",
     "just": "rust-just",
@@ -98,7 +98,7 @@ LOCKED = {
 
 
 def locked(root: Path, name: str) -> str:
-    """uv.lock に入っている道具のバージョンを返す。CI と本番のイメージが、このバージョンを使う。"""
+    """uv.lock に入っているツールのバージョンを返す。CI と本番のイメージが、このバージョンを使う。"""
     pattern = rf'^name = "{re.escape(LOCKED[name])}"\nversion = "({VERSION})"$'
     return one(pattern, (root / UV_LOCK).read_text(), f"{UV_LOCK} の {LOCKED[name]}").group(1)
 

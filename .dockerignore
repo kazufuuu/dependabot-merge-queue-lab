@@ -2,7 +2,6 @@
 # 重いもの・要らないものは、context に送らない。
 .git
 .github
-.handoff
 docs
 infra
 packages
