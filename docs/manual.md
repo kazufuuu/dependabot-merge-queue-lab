@@ -70,7 +70,7 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 届く量の目安は次のとおりです。
 
 - 人が判断する PR は、依存ごとに、新しい minor や major が出た週に 1 本です。GitHub Actions は週に 1 本です
-- Python と Node のランタイム、Terraform 本体は、対象ごとに 1 本です。新しいバージョンが出ると、同じ PR が作り直される作りですが、実物では確かめていません（README の「バージョンの更新の流れ」）
+- Python と Node のランタイム、Terraform 本体は、対象ごとに 1 本です。新しいバージョンが出ると、同じ PR が作り直される作りですが、Dependabot が自分から作り直すところは、実物では確かめていません。`@dependabot recreate` で頼むと、Node の PR は新しいバージョンで作り直されました（README の「バージョンの更新の流れ」）
 - 自動で入る PR は週に最大 17 本です。範囲の中の patch が出うるライブラリの数です
 - 検証の初回（2026-11-15）は、溜まっていた更新がまとめて出て、1 回の実行で 13 本の PR が出ました。その日の終わりに開いていた PR は 14 本です。2 週目以降の本数は測っていません
 
@@ -89,7 +89,8 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 3. CI の結果を見る。落ちていれば、次の節へ進む
 4. 問題が無ければ、Approve して、Merge when ready を押す。マージキューが最新の main と合わせて CI を動かし直してから入れる
 
-マージキューの中の CI で落ちた PR は、キューから外れて、開いたままになります。自動マージの PR なら、`needs-review` ラベルが付いて人に回る作りです。キューで落ちても PR の head のチェックは成功のまま残るので、振り分けは PR のタイムラインの記録で見分けます。人がキューから手で外した PR も、人に回します。Dependabot が rebase すると、その PR はもう一度自動マージの候補になります。これらの動きは、単体テストで確かめただけで、実物では起きていません。
+マージキューの中の CI で落ちた PR は、キューから外れて、開いたままになります。自動マージの PR なら、`needs-review` ラベルが付いて人に回る作りです。キューで落ちても PR の head のチェックは成功のまま残るので、振り分けは PR のタイムラインの記録で見分けます。人がキューから手で外した PR も、人に回します。Dependabot が rebase すると、その PR はもう一度自動マージの候補になります。
+キューの CI で落ちて人に回る動きは、2026-12-11 に実物で確かめました（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)）。外れた記録の reason は `failed_checks` でした。人が手で外した場合、人に回すと決めた PR を振り分けがキューから外す操作、rebase のあとで候補に戻る動きは、単体テストで確かめただけです。
 
 入れない更新は PR を閉じます。Dependabot は、そのバージョンを出し直しません。次のバージョンが出ると、新しい PR が出ます。
 
@@ -125,6 +126,7 @@ package.json の範囲に入るバージョンがすべて公開から 7 日未�
 
 hatchling は、`api/` と `packages/*/` の `pyproject.toml` で `==` を使って固定しています。`[build-system]` の `requires` に書きます。
 上げるときは、3 つのファイルを同じバージョンにそろえます。ロックファイルは変わりません。
+Dependabot が hatchling の更新の PR を出すかは、まだ確かめていません。
 
 レシピを動かし忘れた PR は、CI で止まります。
 
@@ -247,7 +249,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | `.github/workflows/dependabot-merge.yml` と `.github/scripts/dependabot_merge.py` | PR の振り分けと、自動マージ |
 | `.github/scripts/dependabot_limit.py` | 開いている PR が上限に近づいたら、Issue で知らせる |
 | `.github/workflows/version-sync.yml` と `.github/scripts/version_sync.py` | Dependabot 用の Dockerfile のバージョンを、`.python-version` などへ写す |
-| `.github/workflows/security-release.yml` と `.github/scripts/security_release.py` | Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。Python と Node は別の PR。今の形で PR を出した実例は、まだ無い |
+| `.github/workflows/security-release.yml` と `.github/scripts/security_release.py` | Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。Python と Node は別の PR。今の形で出た実例は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)（Node だけの 1 本） |
 | `.github/scripts/versions.py` | `.python-version` などのバージョンと、Dependabot 用の Dockerfile を読み、揃っていることを確かめる |
 | `justfile` | 人が手で打つ作業の入口。CI も同じレシピを呼ぶ |
 | `.github/workflows/dependabot-stats.yml` | Dependabot の PR の本数を、週に 1 回数える |
@@ -310,8 +312,10 @@ PR に人が回った理由は、その PR のコメントにも書いてあり�
 | action の patch と minor の更新が出ない | `uses:` を major だけのタグ（`@v6`）で書いている | 完全なタグ（`@v6.0.3`）で書く |
 | App が承認したのに「レビューが必要」のまま | App 自身が最後に push した PR は、App の承認では通らない | 人が承認する。Python と Node のランタイム、Terraform 本体の PR は、この形になる |
 | 手元で「No interpreter found for Python ...」と出る | 手元の uv が古く、その Python をまだ知らない | `uv self update` で uv を更新する。CI では起きない（Python は setup-python が入れる） |
-| Dependabot アラートがあるのに、修正の PR が出ない。エラーも無い | 分かっていない。pytest のアラートが直下と `api/` の 2 つにあり、直下のアラートにだけ PR が出た | アラートの画面の「Create Dependabot security update」を押す。この検証では押しても PR は出なかった。出ないときは通常の更新の PR で上げる |
-| ランタイムや Terraform 本体の PR が main と衝突した。`@dependabot rebase` が断られる | `.python-version` などのバージョンを書き換えるコミットが足されていて、そのコミットに目印（`[dependabot skip]`）が無いと、Dependabot は「ほかの人が編集した」とみなす。目印を入れる前の PR で起きた。目印のあるコミットでどうなるかは、まだ確かめていない | `@dependabot recreate` とコメントする。Dependabot が「更新しない」とコメントした PR には、`version-sync` がこの方法を 1 回だけコメントする。作り直され、バージョンを写すコミットも足し直される（Node と Terraform の PR で確かめた。同じ時に頼んだ Python の PR には、1 時間たっても反応が無かった。理由は分かっていない） |
+| Dependabot アラートがあるのに、修正の PR が出ない。エラーも無い | 分かっていない。pytest のアラートが直下と `api/` の 2 つにあり、直下のアラートにだけ PR が出た | アラートの画面の「Create Dependabot security update」を押す。この検証では押しても PR は出なかった。出ないときは通常の更新の PR で上げる（この検証では、[PR #82](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/82) と [PR #84](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/84) で上げ、アラートは 2 件とも閉じた） |
+| ランタイムや Terraform 本体の PR が main と衝突した。`@dependabot rebase` が断られる | `.python-version` などのバージョンを書き換えるコミットが足されていて、そのコミットに目印（`[dependabot skip]`）が無いと、Dependabot は「ほかの人が編集した」とみなす。目印を入れる前の PR で起きた。目印のあるコミットで `@dependabot rebase` がどうなるかは、まだ確かめていない | `@dependabot recreate` とコメントする。Dependabot が「更新しない」とコメントした PR には、`version-sync` がこの方法を 1 回だけコメントする。作り直され、バージョンを写すコミットも足し直される（Node と Terraform の PR で確かめた。同じ時に頼んだ Python の PR には、1 時間たっても反応が無かった。理由は分かっていない）。2026-12-11 00:12（JST）に 3 本へ頼んだときは、Node の PR だけが作り直された。足し直されたコミットには目印が入った。Python と Terraform の PR は、10 分あまりたっても作り直されていない |
+| ランタイムの PR が「Superseded by」で閉じられ、別の PR が出た | main のバージョンが変わったとき、Dependabot が新しい PR を出し、古い PR を閉じた。目印のあるコミットが足された Node の PR（#102）で、1 回見た（2026-12-11。実験で main の Node を下げた）。理由は確かめていない。同じ PR への force push ではなかった | 新しい PR（[PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134)）を見る。`version-sync` が、新しい PR にもコミットを足す |
+| 自動マージの PR に `needs-review` が付いた。PR のチェックは全部通っている | マージキューの CI で落ち、キューから外れた。PR のコメントに、外れた理由（reason）が出る（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135) では `failed_checks`） | キューの CI の実行（ブランチ `gh-readonly-queue/main/pr-<番号>-…`）のログを見る。直せないときは、人が判断する |
 | Dependabot が PR を作り直さない | Dependabot は、コメントの依頼に反応しないことがある。Dependabot の実行が起きても、開いている PR を「すでにある」（already exists）と扱い、作り直さないことがある。どちらもこちらでは直せない（[PR #78](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/78) で見た） | 人が衝突を直して入れるか、閉じて次のバージョンを待つ。Dependabot の設定の `directory` を変えると、新しい PR が出直す（Dependabot 用の Dockerfile を移したときに見た。古い PR は残るので、人が閉じる）。実行を起こすには、`.github/dependabot.yml` の設定（時刻など）を変える。1 か所の時刻を変えただけで、全部の設定の実行が起きた。1 つの設定だけを起こすことは、できなかった。注意書きだけを変えた push でも、全部の設定の実行が起きたことがある |
 | Dependabot 用の Dockerfile から外した依存の PR が、開いたまま残る | Dependabot は、設定から外れた依存を確かめなくなる。その PR を閉じもしない（uv を Dependabot 用の Dockerfile から外したあとの [PR #74](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/74) で見た。人が閉じた） | 人が PR を閉じる。ブランチは閉じたあとに消す |
 | main に push できない | ruleset が PR とレビューと CI を求めている | PR を出す。人が 1 人の組織では自分の PR を承認できない |

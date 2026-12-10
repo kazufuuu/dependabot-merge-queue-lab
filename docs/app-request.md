@@ -3,7 +3,7 @@
 情報システム部門の担当者に、GitHub App の作成を依頼するための文書です。
 開発の文脈を知らなくても読めるように書いています。作業の手順は [github-app.md](github-app.md) にあります。
 
-この文書の実例は、検証用の組織 `kazufuuu` のリポジトリ `dependabot-merge-queue-lab` で、2026-11-14 から 12-07 に確かめたものです。
+この文書の実例は、検証用の組織 `kazufuuu` のリポジトリ `dependabot-merge-queue-lab` で、2026-11-14 から 12-11（JST）に確かめたものです。
 
 ## 依頼の要点
 
@@ -76,6 +76,7 @@ App の用途は 3 つです。1 つ目は、条件を満たした PR の承認�
 | Metadata | 読み取り | GitHub が自動で付ける |
 
 この 2 つで足りることは、実物で確かめました。承認とマージは [PR #12](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/12) と [PR #34](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/34)、バージョンを写すコミットは [PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)、PR の作成は [PR #58](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/58) で、この権限だけの App が行っています。
+トークンは、job ごとに要る権限だけに絞って作ります（[github-settings.md](github-settings.md) の「鍵を使う workflow と job」）。絞ったあとも、3 つの操作が実物で通りました（2026-12-11、JST）。承認とマージは [PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131)、バージョンを写すコミットは [PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102)（のちに [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) に置き換わり、#134 にも同じ内容のコミットが足された）、PR の作成は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) です。
 Webhook は使いません。App は外部のサーバーを持たず、通知も受け取りません。
 
 ## 範囲
@@ -129,7 +130,7 @@ App がしないことは次のとおりです。
 | 鍵を持つ job で動くスクリプト（`.github/scripts/`）は、Python の標準ライブラリだけで書く。外部のパッケージを入れない | 外部のパッケージを入れないので、悪意のあるパッケージが鍵に触れることが起きない |
 | ブランチ保護（ruleset）で、すべての PR にコード所有者のレビューを必須にする。自動マージの App だけを免除する | 人の操作ではコード所有者の承認なしに PR は通らない。App が通す PR をロックファイルだけに絞るのは、振り分けの判定 |
 | 必須のチェックは全部のテストをまとめた 1 つ | 一部のテストだけが通った状態では、マージできない |
-| マージキューで、最新の main と合わせて CI を動かし直す | 単独では通るが合わせると壊れる変更が入らない |
+| マージキューで、最新の main と合わせて CI を動かし直す | 単独では通るが合わせると壊れる変更が入らない。キューの CI で落ちた PR は、キューから外れて人に回る（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)。2026-12-11、仮のテストでキューの CI だけを落とした） |
 
 鍵を使う job は PR の中身を取り出しません。実行もしません。次の 2 か所で確かめられます。
 
@@ -262,7 +263,8 @@ cooldown は 7 日に設定しています。ただし、配布元によって�
 | npm | 効く | 手元で Dependabot の本体を動かした | libphonenumber-js は、公開 4 日後の 1.13.16 が提案されなかった。cooldown を 0 日にすると提案された |
 | Terraform のレジストリ | 効く | 手元で Dependabot の本体を動かした | hashicorp/azurerm は、公開 1 日後の 5.14.0 が提案されなかった。cooldown を 0 日にすると提案された |
 | GitHub Actions | 効く。ただし数え方が違う | 手元で Dependabot の本体を動かした | 公開 4 日後のバージョンは提案されず、1 つ前のバージョンが提案された。日数は、公開日ではなく、タグが指すコミットの日付で数えていた。古いコミットにあとからタグを付けたバージョンは、公開の直後でも cooldown を通る |
-| セキュリティアップデート | かからない | 試していない | GitHub の仕様では、cooldown はセキュリティアップデートにかからない。このリポジトリで出たセキュリティアップデートは、どれも公開から 7 日以上たったバージョンだったので、実例にならない |
+| セキュリティアップデート | かからない | 試していない | GitHub の仕様では、cooldown はセキュリティアップデートにかからない。このリポジトリで Dependabot が出したセキュリティアップデートは、どれも公開から 7 日以上たったバージョンだったので、実例にならない |
+| Python と Node の、セキュリティアップデート（`security-release`） | かからない | このリポジトリの実行 | nodejs.org で 2026-12-07 に公開された Node 24.24.0 の PR が、3 日後に出た（[PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)）。同じころに Dependabot が作り直した Node の PR（[PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102)）は、24.24.0 ではなく 24.23.0 を選んだ。#102 を置き換えた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) も、24.23.0 を選んだ。cooldown によるものと見ているが、Dependabot のログでは確かめていない |
 
 「手元で動かした」は、Dependabot の本体（dependabot-core）を dependabot CLI で動かした結果です。GitHub のサービス上の実行ではありません。
 Docker Hub 以外で効かない理由は、Dependabot の実装にあります（dependabot-core の `docker/lib/dependabot/docker/update_checker.rb`）。イメージの公開日を取る処理が Docker Hub にしか無く、取れないときは cooldown を飛ばします。ghcr.io に限らず、Docker Hub 以外のレジストリは同じ扱いです。

@@ -319,6 +319,7 @@ App の ID とインストールの ID は秘密ではありませんが、リ�
 トークンに付ける権限は、スクリプトに書いてあります（`dependabot_merge.py` の `MERGE_PERMISSIONS`、`version_sync.py` の `PUSH_PERMISSIONS`、`security_release.py` の `OPEN_PERMISSIONS`）。
 トークンを作るときに、この権限をインストールのトークンの API（`access_tokens`）に渡します。
 App が持たない権限は頼めません。単体テストで、どの組も `app.permissions` の範囲に収まることを確かめています。
+この権限で、3 つの job が実物で動きました（2026-12-11、JST）。`merge` は [PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131) を承認してマージキューに入れました。`push` は [PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102) と、それを置き換えた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) にコミットを足し、`open` は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) を出しました。
 `merge` に `contents: write` を付けるのは、マージキューに入れる操作が、マージする権限を求めると見込んでいるためです。権限を外して試してはいません。
 `version-sync` の `push` は PR に触らないので、`pull_requests` を付けません。
 
