@@ -4,11 +4,20 @@
   "enforcement": "active",
   "bypass_actors": [],
   "conditions": {
-    "ref_name": { "include": ["~DEFAULT_BRANCH"], "exclude": [] }
+    "ref_name": {
+      "include": [
+        "~DEFAULT_BRANCH"
+      ],
+      "exclude": []
+    }
   },
   "rules": [
-    { "type": "deletion" },
-    { "type": "non_fast_forward" },
+    {
+      "type": "deletion"
+    },
+    {
+      "type": "non_fast_forward"
+    },
     {
       "type": "pull_request",
       "parameters": {
@@ -17,7 +26,15 @@
         "require_last_push_approval": true,
         "dismiss_stale_reviews_on_push": true,
         "required_review_thread_resolution": true,
-        "allowed_merge_methods": ["squash"]
+        "allowed_merge_methods": [
+          "squash"
+        ],
+        "required_reviewers": [],
+        "dismissal_restriction": {
+          "enabled": false,
+          "allowed_actors": []
+        },
+        "require_extra_approval_for_unattributed_changes": true
       }
     },
     {
@@ -25,7 +42,12 @@
       "parameters": {
         "strict_required_status_checks_policy": false,
         "do_not_enforce_on_create": false,
-        "required_status_checks": [{ "context": "all-green", "integration_id": 15368 }]
+        "required_status_checks": [
+          {
+            "context": "all-green",
+            "integration_id": 15368
+          }
+        ]
       }
     },
     {

@@ -1,6 +1,6 @@
-"""CODEOWNERS で、すべてのファイルに個人の所有者がいることを確かめる。
+"""CODEOWNERS で、すべてのファイルに個人のコード所有者がいることを確かめる。
 
-所有者の無いファイルがあると、そのファイルだけを変える PR は、所有者のレビューなしで通る。
+コード所有者の無いファイルがあると、そのファイルだけを変える PR は、コード所有者のレビューなしで通る。
 """
 
 import unittest
@@ -24,7 +24,7 @@ class CodeownersTest(unittest.TestCase):
         rules = read_rules()
         self.assertEqual(rules[0][0], "*")
         for pattern, owners in rules:
-            self.assertTrue(owners, f"{pattern} に所有者がいません")
+            self.assertTrue(owners, f"{pattern} にコード所有者がいません")
 
     def test_owners_are_individuals(self):
         # team（@org/team）は使わない。個人を書く。

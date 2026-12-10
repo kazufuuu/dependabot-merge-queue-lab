@@ -1,6 +1,7 @@
 name: dependabot-merge
 
 # 判定は常に main のバージョンで動かす。PR の中身は checkout しない。
+# 主な起動は ci の完了。毎時の予約実行は GitHub に間引かれ、1 日に数回しか動かないことがある。
 on:
   workflow_run:
     workflows: [ci]
@@ -49,9 +50,11 @@ jobs:
 
   # 自動マージの条件を満たす PR を、承認してマージキューに入れる。
   # 鍵は、main だけが使える environment に置く。ほかのブランチの workflow からは読めない。
+  # triage が一部の PR で失敗しても動く。merge は PR ごとに判定し直すので、triage の結果には頼らない。
+  # PR の一覧を読めずに数が書かれなかったとき（空）と、取り消されたときは動かない。
   merge:
     needs: triage
-    if: needs.triage.outputs.to_merge != '0'
+    if: ${{ !cancelled() && needs.triage.outputs.to_merge != '' && needs.triage.outputs.to_merge != '0' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: automerge
@@ -59,6 +62,7 @@ jobs:
       contents: read
       pull-requests: read
       checks: read
+      actions: read
     steps:
       - uses: actions/checkout@v6.0.3
         with:

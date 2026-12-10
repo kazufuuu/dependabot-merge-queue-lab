@@ -1,19 +1,28 @@
+import contextlib
+import io
+import os
 import shutil
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
+from unittest import mock
 
+import security_release
 import versions
 from security_release import (
     changed_files,
+    find,
     fixed_commits,
+    image_published,
     node_security_release,
+    open_pull_requests,
     pull_request_body,
     python_candidates,
     python_security_release,
     validate_target,
 )
-from version_sync import SyncError
+from version_sync import SyncError, decode
 
 CURRENT = {"python": "3.13.16", "node": "24.20.0", "terraform": "1.16.5"}
 
@@ -50,7 +59,11 @@ class NodeTest(unittest.TestCase):
         self.assertIsNone(node_security_release((23, 0, 0), INDEX))
 
     def test_malformed_entries_are_ignored(self):
-        index = [{"version": "v24.99.0-rc.1", "security": True}, {"security": True}, {"version": "v24.21.5", "security": "yes"}]
+        index = [
+            {"version": "v24.99.0-rc.1", "security": True},
+            {"security": True},
+            {"version": "v24.21.5", "security": "yes"},
+        ]
         self.assertIsNone(node_security_release((24, 20, 0), index))
 
 
@@ -111,8 +124,8 @@ class TargetTest(unittest.TestCase):
         self.assertIn("security", pull_request_body("node", "24.20.0", "24.22.3", []))
 
 
-class ChangedFilesTest(unittest.TestCase):
-    """Python と Node は、別々の PR にする。片方の PR に、もう片方の変更が混ざらない。"""
+class CopiedRepository(unittest.TestCase):
+    """リポジトリの管理場所と Dockerfile を、一時ディレクトリに写して使う。"""
 
     def setUp(self):
         repo = Path(__file__).resolve().parents[2]
@@ -121,6 +134,11 @@ class ChangedFilesTest(unittest.TestCase):
         for path in (versions.SENTINEL, *set(versions.SOURCES.values()), "api/Dockerfile"):
             (self.root / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(repo / path, self.root / path)
+        self.current = versions.read_sources(self.root)
+
+
+class ChangedFilesTest(CopiedRepository):
+    """Python と Node は、別々の PR にする。Python の PR に Node の変更が混ざらず、Node の PR に Python の変更が混ざらない。"""
 
     def test_each_runtime_changes_only_its_own_source_and_the_sentinel(self):
         before = {path: (self.root / path).read_text() for path in (versions.SENTINEL, *versions.SOURCES.values())}
@@ -133,6 +151,218 @@ class ChangedFilesTest(unittest.TestCase):
         self.assertNotIn("3.13.99", node[versions.SENTINEL])
         after = {path: (self.root / path).read_text() for path in before}
         self.assertEqual(after, before)
+
+
+def newer(version: str, step: int = 1) -> str:
+    """同じ系列の中で、patch を step だけ上げたバージョンを返す。"""
+    major, minor, patch = version.split(".")
+    return f"{major}.{minor}.{int(patch) + step}"
+
+
+def http_error(code: int) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError("https://hub.docker.com/", code, "error", {}, None)
+
+
+class FakeGitHub:
+    """gh と App の API の偽物。--jq を通したあとの、実物と同じ形の文字列を返す。"""
+
+    REPO = "owner/lab"
+
+    def __init__(self, branches=(), open_heads=(), all_heads=()):
+        self.branches = {f"refs/heads/{branch}" for branch in branches}
+        self.open_heads = set(open_heads)
+        self.all_heads = list(all_heads)
+        self.commits: list[dict] = []
+        self.calls: list[tuple[str, str, dict]] = []
+        self.number = 200
+
+    def gh(self, *args: str, token: str | None = None) -> str:
+        path = next(arg for arg in args if arg.startswith("repos/"))
+        prefix = f"repos/{self.REPO}/"
+        if path == prefix + "git/ref/heads/main":
+            return "base0\n"
+        if path.startswith(prefix + "git/matching-refs/"):
+            wanted = "refs/" + path.removeprefix(prefix + "git/matching-refs/")
+            return "".join(f"{ref}\n" for ref in sorted(self.branches) if ref.startswith(wanted))
+        if path.startswith(prefix + "git/ref/"):
+            ref = "refs/" + path.removeprefix(prefix + "git/ref/")
+            if ref not in self.branches:
+                raise RuntimeError(f"gh api {path}: gh: Not Found (HTTP 404)")
+            return f"{ref}\n"
+        if path.startswith(prefix + "pulls?head="):
+            head = path.split("head=")[1].split("&")[0].split(":", 1)[1]
+            return "1\n" if head in self.open_heads else "0\n"
+        if path.startswith(prefix + "pulls?state=all"):
+            return "".join(f"{head}\n" for head in self.all_heads)
+        raise AssertionError(f"想定していない呼び出しです: {args}")
+
+    def create_commit(self, repo: str, token: str, parent: str, files: dict[str, str], message: str) -> str:
+        self.commits.append({"parent": parent, "files": files, "message": message})
+        return f"commit{len(self.commits)}"
+
+    def app_api(self, repo: str, token: str, path: str, body: dict, method: str = "POST") -> dict | list:
+        self.calls.append((method, path, body))
+        if method == "POST" and path == "git/refs":
+            if body["ref"] in self.branches:
+                raise SyncError("POST git/refs: Reference already exists (HTTP 422)")
+            self.branches.add(body["ref"])
+            return {"ref": body["ref"], "object": {"sha": body["sha"], "type": "commit"}}
+        if method == "PATCH" and path.startswith("git/refs/"):
+            return {"ref": "refs/" + path.removeprefix("git/refs/"), "object": {"sha": body["sha"], "type": "commit"}}
+        if path == "pulls":
+            self.number += 1
+            self.open_heads.add(body["head"])
+            return {"number": self.number, "head": {"ref": body["head"]}}
+        if path.endswith("/labels"):
+            return [{"name": label} for label in body["labels"]]
+        raise AssertionError(f"想定していない呼び出しです: {method} {path}")
+
+    def patch(self, test: unittest.TestCase) -> None:
+        for name in ("gh", "create_commit", "app_api"):
+            patcher = mock.patch.object(security_release, name, getattr(self, name))
+            patcher.start()
+            test.addCleanup(patcher.stop)
+        patcher = mock.patch.object(security_release, "app_token", lambda *args: "app-token")
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+
+class OpenPullRequestsTest(CopiedRepository):
+    def setUp(self):
+        super().setUp()
+        environ = mock.patch.dict(os.environ, {"AUTOMERGE_APP_ID": "1", "AUTOMERGE_APP_PRIVATE_KEY": "key"})
+        environ.start()
+        self.addCleanup(environ.stop)
+        self.node = newer(self.current["node"], 4)
+        self.python = newer(self.current["python"], 2)
+        self.node_branch = f"security-release/node-{self.node}"
+        self.python_branch = f"security-release/python-{self.python}"
+
+    def run_open(self, github: FakeGitHub, targets: list[dict]) -> str:
+        github.patch(self)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            open_pull_requests(FakeGitHub.REPO, self.root, targets)
+        return out.getvalue()
+
+    def test_missing_branch_is_created(self):
+        # 名前が前方一致するだけのブランチは、同じブランチと見なさない。
+        github = FakeGitHub(branches=[f"{self.node_branch}-old"])
+        self.run_open(github, [{"name": "node", "version": self.node}])
+        self.assertEqual(len(github.commits), 1)
+        self.assertEqual(github.commits[0]["parent"], "base0")
+        self.assertIn(("POST", "git/refs", {"ref": f"refs/heads/{self.node_branch}", "sha": "commit1"}), github.calls)
+        self.assertFalse(any(method == "PATCH" for method, _, _ in github.calls))
+        pulls = [body for _, path, body in github.calls if path == "pulls"]
+        self.assertEqual([pull["head"] for pull in pulls], [self.node_branch])
+        self.assertIn(("POST", "issues/201/labels", {"labels": ["dependencies", "needs-review"]}), github.calls)
+
+    def test_leftover_branch_is_moved_to_the_new_commit(self):
+        github = FakeGitHub(branches=[self.node_branch])
+        self.run_open(github, [{"name": "node", "version": self.node}])
+        self.assertIn(("PATCH", f"git/refs/heads/{self.node_branch}", {"sha": "commit1", "force": True}), github.calls)
+        self.assertFalse(any(path == "git/refs" for _, path, _ in github.calls))
+        self.assertEqual([body["head"] for _, path, body in github.calls if path == "pulls"], [self.node_branch])
+
+    def test_open_pull_request_is_left_alone(self):
+        github = FakeGitHub(branches=[self.node_branch], open_heads=[self.node_branch])
+        out = self.run_open(github, [{"name": "node", "version": self.node}])
+        self.assertIn("すでに開いています", out)
+        self.assertEqual(github.commits, [])
+        self.assertEqual(github.calls, [])
+
+    def test_each_runtime_gets_its_own_pull_request(self):
+        github = FakeGitHub()
+        targets = [
+            {"name": "python", "version": self.python, "reasons": ["PSF-2026-42"]},
+            {"name": "node", "version": self.node},
+        ]
+        self.run_open(github, targets)
+        self.assertEqual(len(github.commits), 2)
+        self.assertEqual({commit["parent"] for commit in github.commits}, {"base0"})
+        self.assertEqual(sorted(github.commits[0]["files"]), sorted([versions.PYTHON_VERSION_FILE, versions.SENTINEL]))
+        self.assertEqual(sorted(github.commits[1]["files"]), sorted([versions.NODE_VERSION_FILE, versions.SENTINEL]))
+        pulls = [body for _, path, body in github.calls if path == "pulls"]
+        self.assertEqual([pull["head"] for pull in pulls], [self.python_branch, self.node_branch])
+        self.assertIn("PSF-2026-42", pulls[0]["body"])
+
+
+class ImagePublishedTest(unittest.TestCase):
+    def test_tag_with_the_variant_is_looked_up(self):
+        with mock.patch.object(
+            security_release, "fetch_json", return_value={"name": versions.tag("python", "3.13.18")}
+        ) as fetch:
+            self.assertTrue(image_published("python", (3, 13, 18)))
+        url = fetch.call_args.args[0]
+        self.assertTrue(url.endswith(f"/library/python/tags/{versions.tag('python', '3.13.18')}"), url)
+
+    def test_missing_tag_is_not_published(self):
+        with mock.patch.object(security_release, "fetch_json", side_effect=http_error(404)):
+            self.assertFalse(image_published("node", (24, 24, 0)))
+
+    def test_other_failures_are_raised(self):
+        for error in (http_error(429), http_error(503), TimeoutError("timed out")):
+            with mock.patch.object(security_release, "fetch_json", side_effect=error), self.assertRaises(OSError):
+                image_published("node", (24, 24, 0))
+        for answer in ([], {"message": "unexpected"}):
+            with mock.patch.object(security_release, "fetch_json", return_value=answer), self.assertRaises(ValueError):
+                image_published("node", (24, 24, 0))
+
+
+class FindTest(CopiedRepository):
+    def setUp(self):
+        super().setUp()
+        self.python = newer(self.current["python"], 2)
+        self.node = newer(self.current["node"], 4)
+        self.outputs: list[dict] = []
+        patches = [
+            mock.patch.object(
+                security_release, "find_python", lambda now: (security_release.parse(self.python), ["PSF-2026-42"])
+            ),
+            mock.patch.object(
+                security_release, "find_node", lambda now: (security_release.parse(self.node), ["security"])
+            ),
+            mock.patch.object(security_release, "write_output", lambda **values: self.outputs.append(values)),
+        ]
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def run_find(self, hub, all_heads=()) -> tuple[list[dict], str]:
+        """hub は、Docker Hub の、イメージの名前ごとの応答。True ならタグがあり、例外なら投げる。"""
+
+        def fetch_json(url, body=None):
+            answer = hub["python" if "/library/python/" in url else "node"]
+            if isinstance(answer, BaseException):
+                raise answer
+            return {"name": url.rsplit("/", 1)[1], "tag_status": "active"} if answer is True else answer
+
+        FakeGitHub(all_heads=all_heads).patch(self)
+        out = io.StringIO()
+        with mock.patch.object(security_release, "fetch_json", fetch_json), contextlib.redirect_stdout(out):
+            find(FakeGitHub.REPO, self.root)
+        payload = self.outputs[-1]["payload"]
+        return (decode(payload)["targets"] if payload else []), out.getvalue()
+
+    def test_both_runtimes_are_proposed(self):
+        targets, _ = self.run_find({"python": True, "node": True})
+        self.assertEqual([(t["name"], t["version"]) for t in targets], [("python", self.python), ("node", self.node)])
+
+    def test_docker_hub_failure_skips_only_that_runtime(self):
+        for failure in (http_error(429), http_error(502), TimeoutError("timed out"), ["not", "a", "dict"]):
+            self.outputs.clear()
+            targets, out = self.run_find({"python": failure, "node": True})
+            self.assertEqual([(t["name"], t["version"]) for t in targets], [("node", self.node)], failure)
+            self.assertIn("::warning::python:", out)
+
+    def test_unpublished_image_and_proposed_version_are_skipped(self):
+        targets, out = self.run_find(
+            {"python": http_error(404), "node": True}, all_heads=[f"security-release/node-{self.node}"]
+        )
+        self.assertEqual(targets, [])
+        self.assertEqual(self.outputs[-1], {"payload": ""})
+        self.assertIn("::notice::python:", out)
+        self.assertIn("すでに出しています", out)
 
 
 if __name__ == "__main__":

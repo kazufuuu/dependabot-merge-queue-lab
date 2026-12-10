@@ -9,7 +9,9 @@
 - その head を push したのが Dependabot である（人が push し直したコミットは、中身が本物でも対象外）
 - 変わったファイルがロックファイルだけ
 - 更新の種別がすべて patch（設定で、開発用の依存の minor も足せる）
+- PR の base が、リポジトリの既定のブランチである
 - 必須のチェックが、その head で成功している
+- その head が、マージキューから外されていない（マージキューの CI で落ちた PR を、入れ直し続けない）
 
 セキュリティアップデートも、同じ条件で扱う。通常の更新との違いは、cooldown が無いことだけ。
 セキュリティアップデートはグループに属さず、メタデータに種別も書かれない。
@@ -49,6 +51,12 @@ DEV = "direct:development"
 DEPENDABOT_AUTHOR = "dependabot"  # GraphQL での PR の作成者（Bot）
 DEPENDABOT_COMMITTER = "dependabot[bot]"  # コミットの作者
 
+# マージキューから外された記録の reason のうち、マージされて外れたことを示すもの。
+# 実物のタイムラインでは "merged" が返る。webhook の文書は MERGE と ALREADY_MERGED を挙げる。
+MERGED_REASONS = {"merged", "merge", "already_merged"}
+# 人や API が手で外したことを示す reason。実物のタイムラインでは "manual" が返る。
+MANUAL_REASON = "manual"
+
 
 @dataclass(frozen=True)
 class Policy:
@@ -73,6 +81,7 @@ class Plan:
     approve: bool = False
     enqueue: bool = False
     disable_auto_merge: bool = False
+    dequeue: bool = False
     add_labels: list[str] = field(default_factory=list)
     remove_labels: list[str] = field(default_factory=list)
     comment: str | None = None
@@ -82,6 +91,7 @@ class Plan:
             self.approve
             or self.enqueue
             or self.disable_auto_merge
+            or self.dequeue
             or self.add_labels
             or self.remove_labels
             or self.comment
@@ -183,13 +193,16 @@ def classify(pr: dict, policy: Policy) -> Decision:
             reasons.append("Dependabot の署名の無いコミットがあります")
             break
 
-    # head の CI を起こした主体は、その head を push した主体と同じになる。
+    # head の CI を起こしたアカウントは、その head を push したアカウントと同じになる。
     # 過去の本物のコミットを人が別のブランチへ持ってきた場合を、ここで弾く。
     pushers = set(pr["head_pushers"])
     if pushers - {DEPENDABOT_COMMITTER}:
         reasons.append("head を push したのが Dependabot ではありません: " + ", ".join(sorted(pushers)))
     elif not pushers and pr["check"] != "pending":
-        reasons.append("head を push した主体を確かめられません")
+        reasons.append("head を push したアカウントを確かめられません")
+
+    if pr["base"] != pr["default_branch"]:
+        reasons.append(f"base が既定のブランチ（{pr['default_branch']}）ではありません: {pr['base']}")
 
     other_files = [p for p in pr["files"] if p.rsplit("/", 1)[-1] not in policy.lockfiles]
     if pr["files_truncated"]:
@@ -224,7 +237,10 @@ def plan_for(pr: dict, policy: Policy) -> Plan:
         plan = Plan(number, "人が見る: " + " / ".join(reasons))
         if LABEL_AUTO in labels:
             plan.remove_labels.append(LABEL_AUTO)
-        if pr["auto_merge_enabled"]:
+        # キューに入った PR は、auto-merge の予約を外してもキューに残り、そのままマージされる。
+        if pr["in_merge_queue"]:
+            plan.dequeue = True
+        elif pr["auto_merge_enabled"]:
             plan.disable_auto_merge = True
         if LABEL_HUMAN not in labels:
             plan.add_labels.append(LABEL_HUMAN)
@@ -241,12 +257,26 @@ def plan_for(pr: dict, policy: Policy) -> Plan:
         return to_human(("必須のチェックが落ちました",))
     if check != "success":
         return Plan(number, "自動マージの候補。CI の結果を待っています")
-    if waiting:
+    # auto-merge の予約だけが残ったまま Dependabot が rebase すると、App の承認は今の head に無い。
+    # 予約を外し、承認からやり直す。そのままでは、承認が無いのでキューに入らず、止まり続ける。
+    rebased = pr["auto_merge_enabled"] and not pr["in_merge_queue"] and pr["head"] not in pr["approved_commits"]
+    if waiting and not rebased:
         return Plan(number, "自動マージの候補。マージの順番を待っています")
+    # マージキューの CI は、キューが作るブランチの SHA で動く。キューで落ちても、head のチェックは
+    # success のまま残る。そのため、キューから外された記録をタイムラインから読んで、人に回す。
+    # ほかの PR が落ちた巻き添えでは、キューは組み直すだけで、外された記録は残らない。
+    removal = pr["queue_removal"]
+    if removal == MANUAL_REASON:
+        return to_human(("マージキューから手で外されました",))
+    if removal is not None:
+        reason = f"マージキューから外されました（reason: {removal}）。マージキューの CI で落ちた可能性があります"
+        return to_human((reason,))
     # 承認が付いていて、キューにも auto-merge にも入っていない。前回のキューへの投入が
-    # 失敗したか、キューから外れたとき。どちらも、もう一度キューへの投入をやり直す。
-    # 本当に CI で外れたなら、head の CI が success でなくなり、上の分岐で人に回る。
+    # 失敗したときは、もう一度キューへの投入をやり直す。
     plan = Plan(number, "自動マージ: 承認してマージキューに入れます", approve=True, enqueue=True)
+    if rebased:
+        plan.summary = "自動マージ: head が変わったので、auto-merge の予約を外し、承認し直してマージキューに入れます"
+        plan.disable_auto_merge = True
     if LABEL_AUTO not in labels:
         plan.add_labels.append(LABEL_AUTO)
     if LABEL_HUMAN in labels:
@@ -262,9 +292,12 @@ query($owner: String!, $name: String!, $after: String) {
     pullRequests(states: OPEN, first: 50, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
+        id
         number
         headRefOid
         headRefName
+        baseRefName
+        baseRepository { defaultBranchRef { name } }
         isCrossRepository
         author { __typename login }
         labels(first: 30) { nodes { name } }
@@ -281,6 +314,9 @@ query($owner: String!, $name: String!, $after: String) {
         files(first: 100) { totalCount nodes { path } }
         mergeQueueEntry { state }
         autoMergeRequest { enabledAt }
+        timelineItems(last: 30, itemTypes: [HEAD_REF_FORCE_PUSHED_EVENT, ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+          nodes { __typename ... on RemovedFromMergeQueueEvent { reason } }
+        }
       }
     }
   }
@@ -305,13 +341,43 @@ def check_state(rollup: dict | None, required_check: str) -> str:
     return "success" if all(run["conclusion"] == "SUCCESS" for run in runs) else "failure"
 
 
+def queue_removal(timeline: list[dict]) -> str | None:
+    """今の head が、マージキューから外されたままなら、その reason を返す。
+
+    タイムラインは古い順に並ぶ。Dependabot は rebase のたびに force push するので、
+    最後の force push より後の記録が、今の head の記録になる。
+    その中で、キューに入れたあとに外され、そのあと入れ直されていなければ、外されたままである。
+    キューに入れる前の外された記録は、push で外れた前の head のものとして数えない。
+    RemovedFromMergeQueueEvent の beforeCommit は PR の head ではない（実物では base のコミット）ので、使わない。
+    """
+    added = False
+    last = None
+    for item in timeline:
+        kind = item["__typename"]
+        if kind == "HeadRefForcePushedEvent":
+            added, last = False, None
+        elif kind == "AddedToMergeQueueEvent":
+            added, last = True, item
+        elif kind == "RemovedFromMergeQueueEvent" and added:
+            last = item
+    if not last or last["__typename"] != "RemovedFromMergeQueueEvent":
+        return None
+    reason = (last.get("reason") or "").lower()
+    if reason in MERGED_REASONS:
+        return None
+    return reason or "不明"
+
+
 def normalize(node: dict, policy: Policy, pushers: dict[str, list[str]]) -> dict:
-    """GraphQL の結果を、判定に使う形にする。pushers は、コミットごとの、CI を起こした主体。"""
+    """GraphQL の結果を、判定に使う形にする。pushers は、コミットごとの、CI を起こしたアカウント（actor）。"""
     commits = [c["commit"] for c in node["commits"]["nodes"]]
     reviews = node["latestReviews"]["nodes"]
     return {
+        "id": node["id"],
         "number": node["number"],
         "head": node["headRefOid"],
+        "base": node["baseRefName"],
+        "default_branch": ((node["baseRepository"] or {}).get("defaultBranchRef") or {}).get("name"),
         "head_pushers": pushers.get(node["headRefOid"], []),
         "labels": [label["name"] for label in node["labels"]["nodes"]],
         "commits": [
@@ -337,6 +403,7 @@ def normalize(node: dict, policy: Policy, pushers: dict[str, list[str]]) -> dict
         "check": check_state(node["statusCheckRollup"], policy.required_check),
         "in_merge_queue": node["mergeQueueEntry"] is not None,
         "auto_merge_enabled": node["autoMergeRequest"] is not None,
+        "queue_removal": queue_removal(node["timelineItems"]["nodes"]),
     }
 
 
@@ -356,39 +423,73 @@ def fetch_nodes(repo: str) -> list[dict]:
         after = page["pageInfo"]["endCursor"]
 
 
-def fetch_pull_requests(repo: str, policy: Policy) -> list[dict]:
+def fetch_pull_requests(repo: str, policy: Policy, errors: list[tuple[int, Exception]] | None = None) -> list[dict]:
+    """開いている Dependabot の PR を、判定に使う形で返す。
+
+    errors を渡すと、1 本の PR を読むのに失敗しても止めず、(番号, 例外) を errors に足して残りを続ける。
+    渡さなければ、その場で例外を上げる。
+    """
     pulls = []
     for node in fetch_nodes(repo):
-        author = node["author"]
-        if not author or author["__typename"] != "Bot" or author["login"] != DEPENDABOT_AUTHOR:
+        try:
+            pull = read_pull_request(node, repo, policy)
+        except Exception as error:
+            if errors is None:
+                raise
+            errors.append((node.get("number", 0), error))
+            print(f"::error::#{node.get('number', 0)}: PR を読めませんでした: {error}")
             continue
-        if node["isCrossRepository"]:
-            continue  # フォークからの PR は、本体のブランチを指さないので対象にしない
-        branch = node["headRefName"]
-        pushers = {}
-        for commit in node["commits"]["nodes"][-2:]:
-            oid = commit["commit"]["oid"]
-            # この PR 自身のブランチで、この head を起こした CI の実行だけを見る。
-            # 別の PR の同じ SHA の実行（主体が Dependabot でも）を、取り違えない。
-            jq = (
-                f'[.workflow_runs[] | select(.head_branch=="{branch}" and '
-                f'.head_repository.full_name=="{repo}") | .actor.login]'
-            )
-            runs = gh(
-                "api", f"repos/{repo}/actions/workflows/{policy.ci_workflow}/runs?event=pull_request&head_sha={oid}",
-                "--jq", jq,
-            )  # fmt: skip
-            pushers[oid] = json.loads(runs)
-        pulls.append(normalize(node, policy, pushers))
+        if pull is not None:
+            pulls.append(pull)
     return pulls
 
 
-def apply_triage(plan: Plan, repo: str) -> None:
+def read_pull_request(node: dict, repo: str, policy: Policy) -> dict | None:
+    """1 本の PR を、判定に使う形にする。Dependabot の PR でなければ None。"""
+    author = node["author"]
+    if not author or author["__typename"] != "Bot" or author["login"] != DEPENDABOT_AUTHOR:
+        return None
+    if node["isCrossRepository"]:
+        return None  # フォークからの PR は、本体のブランチを指さないので対象にしない
+    branch = node["headRefName"]
+    pushers = {}
+    for commit in node["commits"]["nodes"][-2:]:
+        oid = commit["commit"]["oid"]
+        # この PR 自身のブランチで、この head を起こした CI の実行だけを見る。
+        # 別の PR の同じ SHA の実行（actor が Dependabot でも）を、取り違えない。
+        # ブランチ名は --jq の式に埋めず、Python の中で比べる。名前に " や \ があっても式が変わらない。
+        runs = json.loads(gh(
+            "api", f"repos/{repo}/actions/workflows/{policy.ci_workflow}/runs?event=pull_request&head_sha={oid}",
+        ))  # fmt: skip
+        pushers[oid] = [
+            run["actor"]["login"]
+            for run in runs["workflow_runs"]
+            if run["head_branch"] == branch and (run.get("head_repository") or {}).get("full_name") == repo
+        ]
+    return normalize(node, policy, pushers)
+
+
+DEQUEUE = """
+mutation($id: ID!) {
+  dequeuePullRequest(input: {id: $id}) { clientMutationId }
+}
+"""
+
+
+def apply_triage(plan: Plan, pr: dict, repo: str) -> None:
     """ラベルとコメントを付ける。GITHUB_TOKEN で行う。
 
-    レビューの依頼は、GitHub が CODEOWNERS の所有者に付ける。ここからは依頼しない。
+    レビューの依頼は、GitHub が CODEOWNERS のコード所有者に付ける。ここからは依頼しない。
     """
     number = str(plan.number)
+    dequeue_error = None
+    if plan.dequeue:
+        # gh ではキューから外せない（GitHub の文書）。GraphQL の dequeuePullRequest を使う。
+        # GITHUB_TOKEN で外せるかは、実物で確かめていない。失敗しても、ラベルとコメントは付ける。
+        try:
+            gh("api", "graphql", "-f", f"query={DEQUEUE}", "-f", f"id={pr['id']}")
+        except RuntimeError as error:
+            dequeue_error = error
     for label in plan.remove_labels:
         gh("pr", "edit", number, "--repo", repo, "--remove-label", label)
     if plan.disable_auto_merge:
@@ -398,6 +499,8 @@ def apply_triage(plan: Plan, repo: str) -> None:
             gh("pr", "edit", number, "--repo", repo, "--add-label", label)
     if plan.comment:
         gh("pr", "comment", number, "--repo", repo, "--body", plan.comment)
+    if dequeue_error:
+        raise RuntimeError(f"マージキューから外せませんでした: {dequeue_error}")
 
 
 def apply_merge(plan: Plan, pr: dict, repo: str, token: str) -> None:
@@ -422,8 +525,19 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def app_token(repo: str, app_id: str, private_key: str) -> str:
-    """GitHub App の、このリポジトリだけに効くトークンを作る。"""
+# App のトークンに付ける権限。使う所ごとに、要る分だけを渡す。App が持つ権限より広くは頼めない。
+# 承認（reviews の POST）、ラベル（gh pr edit）、gh pr merge --auto。マージの予約は、マージする権限として contents が要る。
+MERGE_PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+
+def app_token(repo: str, app_id: str, private_key: str, permissions: dict[str, str]) -> str:
+    """GitHub App の、このリポジトリだけに効くトークンを作る。
+
+    permissions は、トークンに付ける権限（例 {"contents": "write"}）。App が持つ権限のうち、
+    ここに書いたものだけがトークンに付く。書かないと App の権限が全部付くので、必ず渡す。
+    """
+    if not permissions:
+        raise RuntimeError("App のトークンに付ける権限を指定してください")
     now = int(time.time())
     unsigned = ".".join(
         b64url(json.dumps(part, separators=(",", ":")).encode())
@@ -456,7 +570,7 @@ def app_token(repo: str, app_id: str, private_key: str) -> str:
         token = call(
             "POST",
             f"/app/installations/{installation['id']}/access_tokens",
-            {"repositories": [repo.split("/")[1]]},
+            {"repositories": [repo.split("/")[1]], "permissions": permissions},
         )["token"]
     except (urllib.error.URLError, OSError, KeyError) as error:
         raise RuntimeError(f"App のトークンを作れませんでした（鍵や App の状態を確かめてください）: {error}") from error
@@ -468,6 +582,7 @@ def main() -> int:
     """triage はラベルとコメントを付け、merge は承認とキューへの投入を行う。
 
     merge は、鍵を持つ別の job から呼ぶ。対象の PR は、その場で判定し直す。
+    1 本の PR で失敗しても、残りの PR は続ける。失敗は最後にまとめて出し、0 以外で終わる。
     """
     mode = sys.argv[1] if len(sys.argv) > 1 else "dry-run"
     if mode not in ("triage", "merge", "dry-run"):
@@ -476,28 +591,36 @@ def main() -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     policy = load_policy()
     print(f"policy: dev_minor={policy.dev_minor}")
+    errors: list[tuple[int, Exception]] = []
     token = None
-    failed = False
     to_merge = 0
-    for pr in fetch_pull_requests(repo, policy):
-        plan = plan_for(pr, policy)
-        print(f"#{plan.number}: {plan.summary}" + (" (変更なし)" if plan.is_noop() else ""))
-        to_merge += plan.enqueue
+    for pr in fetch_pull_requests(repo, policy, errors):
+        number = pr.get("number", 0)
         try:
+            plan = plan_for(pr, policy)
+            print(f"#{plan.number}: {plan.summary}" + (" (変更なし)" if plan.is_noop() else ""))
+            to_merge += plan.enqueue
             if mode == "triage" and not plan.is_noop():
-                apply_triage(plan, repo)
+                apply_triage(plan, pr, repo)
             elif mode == "merge" and plan.enqueue:
                 token = token or app_token(
-                    repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"]
+                    repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"], MERGE_PERMISSIONS
                 )
                 apply_merge(plan, pr, repo, token)
-        except RuntimeError as error:
-            failed = True
-            print(f"::error::#{plan.number}: {error}")
+        # 想定外の例外（応答の形が違うなど）でも、残りの PR を止めない。失敗は最後にまとめて出す。
+        except Exception as error:  # noqa: BLE001
+            errors.append((number, error))
+            print(f"::error::#{number}: {error}")
+    # 失敗した PR があっても、merge の job が動けるように、数は必ず書く。
     if mode == "triage" and "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"to_merge={to_merge}\n")
-    return 1 if failed else 0
+    if errors:
+        print(f"{len(errors)} 本の PR で失敗しました:")
+        for number, error in errors:
+            print(f"- #{number}: {type(error).__name__}: {error}")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 name: version-sync
 
-# Dependabot が Dependabot 用の Dockerfile（dependabot/Dockerfile）のバージョンを上げた PR に、管理場所の変更を積む。
+# Dependabot が Dependabot 用の Dockerfile（dependabot/Dockerfile）のバージョンを上げた PR に、管理場所の変更をコミットとして足す。
+# Dependabot が「ほかの人が編集したので更新しない」とコメントした PR には、作り直し方を知らせる。
 # スクリプトは常に main のバージョンで動かす。
 on:
   workflow_run:
@@ -44,6 +45,11 @@ jobs:
           PR_NUMBER: ${{ steps.prepare.outputs.number }}
           PR_HEAD: ${{ steps.prepare.outputs.head }}
         run: python3 .github/scripts/version_sync.py collect
+      - name: Dependabot が更新しないとコメントした PR に、作り直し方を知らせる
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/version_sync.py notify
 
   # 鍵を持つ。渡されたファイルを PR のブランチにコミットするだけで、PR の中身は取り出さない。
   push:

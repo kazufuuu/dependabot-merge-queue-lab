@@ -1,0 +1,351 @@
+# GitHub の設定と App の権限
+
+このリポジトリの自動マージの運用で使う GitHub の設定を、1 つの文書にまとめました。
+GitHub の画面や API を見られない人でも、この文書とリポジトリのファイルを読めば、次の 4 つが分かります。
+
+- どの設定が、どの値で、どのファイルのどの項目に書いてあるか
+- その設定の役割と、無いと何が起きるか
+- `settings-plan` と `settings-apply` が反映するもの、読んで比べるだけのもの、手で行うもの
+- 実物と宣言が合っていることを、いつ、どう確かめたか
+
+自動マージ用の GitHub App の作り方は [github-app.md](github-app.md) に、App の作成を頼むときの依頼書は [app-request.md](app-request.md) にあります。
+App の権限ごとの用途は、この文書の「GitHub App」の節に書いています。
+
+## 確認の記録
+
+2026-12-10 に、このリポジトリで `uv run just settings-plan <owner>/<repo>` を動かしました。
+「<owner>/<repo> の設定は settings.json と同じです」と表示され、終了コードは 0 でした。
+
+同じ日に、自動マージの運用で使う設定を `gh api` の GET で洗い出しました。
+洗い出しで見つかった設定のうち、宣言に無かったものを settings.json と ruleset のファイルに足しています。
+足した値は、その時点の実物の値をそのまま写したものです。
+
+今の認証では読めない項目が 4 つあり、plan は「?」の行で知らせます。
+App が公開でないこと、App の Webhook が無効なこと、App のインストール先のリポジトリ、ghcr のパッケージの 4 つです。
+画面で確かめる場所は、「読めない設定と比べていない設定」の節に書きました。
+
+あとから確かめ直すときは、同じレシピを動かします。終了コードの意味は次の節にあります。
+
+## 宣言のファイル
+
+設定の宣言は `.github/repo-settings/` に置いています。
+
+| ファイル | 中身 |
+|---|---|
+| `settings.json` | ruleset を除く設定の全部と、GitHub App の宣言（`app`） |
+| `ruleset.json` | ruleset `main`。main の保護 |
+| `ruleset-owners.json` | ruleset `owners`。コード所有者のレビュー |
+| `ruleset-tags.json` | ruleset `tags`。タグの保護 |
+| `settings.py` | 宣言と実物を比べ（plan）、差を反映する（apply）スクリプト |
+| `create-app.py` | App を作るスクリプト（`uv run just settings-create-app <owner>/<repo>`）。権限などは `settings.json` の `app` から読む |
+| `test_settings.py` | `settings.py` と `create-app.py` と宣言のファイルのテスト |
+
+App の名前は、振り分けの設定 `.github/scripts/policy.json` の `app` にもあります。
+テストが、`settings.json` の `app.slug` と `ruleset-owners.json` の `app` と同じであることを確かめます。
+
+## plan と apply
+
+| レシピ | すること |
+|---|---|
+| `uv run just settings-plan <owner>/<repo>` | 実物と宣言の差を表示する。GitHub からは読むだけで、何も変えない |
+| `uv run just settings-apply <owner>/<repo>` | 差を反映する。組織の所有者で、リポジトリの管理者でもある人が動かす |
+
+表示の行の頭の記号は、次の意味です。
+
+| 記号 | 意味 | plan の終了コード | apply の終了コード |
+|---|---|---|---|
+| `+` `~` `-` | apply が反映する操作。足す、変える、消す | 2 | 失敗が無ければ 0、あれば 1 |
+| `!` | apply では変えられない食い違い。手で直す | 2 | 1 |
+| `?` | 今の認証では読めず、確かめられなかった項目。画面で確かめる | 数えない | 数えない |
+
+リポジトリが個人のものなら、組織の設定と App のインストールは比べず、「?」の行で知らせます。
+
+差も「!」も無ければ、「<owner>/<repo> の設定は settings.json と同じです」と表示します。plan の終了コードは 0 です。
+
+apply は、次の順と決まりで反映します。
+
+- ruleset を最初に反映します。手で無効にした ruleset が、ほかの操作より先に有効へ戻ります
+- App を読めないトークンで動かすと、ruleset の免除する相手だけを今のまま残します。ほかの項目（無効にした enforcement など）は、ファイルのとおりに戻します。このことは「!」で知らせ、終了コードは 0 以外になります
+- 操作が失敗しても、残りの操作を続けます。失敗した操作は、最後にまとめて表示します
+- どれかが失敗したあとは、消す操作を呼びません。作り直しの途中で、古い設定だけが消えるのを防ぐためです
+- 宣言に無いラベル、リポジトリ変数、ruleset を消します。environment を使えるブランチも、宣言に無いものを消します
+- environment 自体は消しません。消すと中の secret も消えるので、「!」で知らせるだけにします
+
+扱いが apply の項目は、画面で変えても、次の apply で宣言の値に戻ります。
+扱いが読むだけの項目は、apply では戻りません。plan と apply が「!」で知らせます。
+値を変えるときは、宣言のファイルを書き換えます。
+
+## 設定の一覧
+
+表の「扱い」の列は、次の 3 つのどれかです。
+
+- apply: plan が比べ、apply が反映します
+- 読むだけ: plan が比べ、違えば「!」で知らせます。apply は変えません
+- 画面: API では読めないか、宣言にしていません。画面で確かめます
+
+### リポジトリの一般の設定
+
+宣言の場所は `settings.json` の `repository` と `checks.repository` です。
+
+| 項目 | 値 | 役割 | 扱い |
+|---|---|---|---|
+| `allow_squash_merge` | `true` | マージキューの `merge_method` が `SQUASH` なので、squash を許しておく | apply |
+| `allow_merge_commit`、`allow_rebase_merge` | `false` | main の履歴を 1 PR 1 コミットに保つ | apply |
+| `allow_auto_merge` | `true` | App が PR をマージキューに入れるときに使う。切ると自動マージが止まる | apply |
+| `delete_branch_on_merge` | `true` | マージした PR のブランチを消し、古いブランチが溜まらないようにする | apply |
+| `allow_update_branch` | `false` | PR の画面の Update branch を出さない。キューが最新の main で CI を回すので要らない | apply |
+| `squash_merge_commit_title`、`squash_merge_commit_message` | `COMMIT_OR_PR_TITLE`、`COMMIT_MESSAGES` | squash のコミットに、PR のコミットのメッセージを残す。main の履歴で更新の中身が分かる | apply |
+| `web_commit_signoff_required` | `false` | 画面からのコミットに署名の行を求めない | apply |
+| `has_issues` | `true` | 開いている PR が上限に近いことを、Issue で知らせる。切ると知らせが届かない | apply |
+| `visibility` | `public` | 公開のリポジトリ。無料のプランでマージキューと ruleset を使える条件 | 読むだけ |
+| `default_branch` | `main` | ruleset の対象（`~DEFAULT_BRANCH`）と、environment を使えるブランチ | 読むだけ |
+| `allow_forking` | `true` | 公開のリポジトリでは fork を止められない | 読むだけ |
+
+`visibility` と `default_branch` は、apply で変えると取り返しが付きにくいので、読むだけにしています。
+
+### セキュリティの機能
+
+宣言の場所は `settings.json` の `security` です。
+
+| 項目 | 値 | 役割 | 扱い |
+|---|---|---|---|
+| `vulnerability_alerts` | `true` | Dependabot アラート。セキュリティアップデートの前提 | apply |
+| `automated_security_fixes` | `true` | Dependabot のセキュリティアップデート。cooldown を待たずに PR が出る | apply |
+| `private_vulnerability_reporting` | `false` | 脆弱性の非公開の報告。使っていない | apply |
+| `immutable_releases` | `false` | Release を公開後に変えられなくする機能。使っていない | apply |
+| `secret_scanning`、`secret_scanning_push_protection` | `disabled` | 使っていない | apply |
+| `secret_scanning_non_provider_patterns`、`secret_scanning_validity_checks` | `disabled` | 使っていない | apply |
+
+### Actions
+
+宣言の場所は `settings.json` の `actions` です。
+
+| 項目 | 値 | 役割 | 扱い |
+|---|---|---|---|
+| `enabled` | `true` | Actions を使う | apply |
+| `allowed_actions` | `all` | どの action も使える。action は SHA で固定する。`actions.lock` との照合は `uv run just lock-actions` で行い、CI では行わない | apply |
+| `sha_pinning_required` | `false` | GitHub の側では SHA の固定を強制しない | apply |
+| `workflow.default_workflow_permissions` | `read` | `GITHUB_TOKEN` の既定を読み取りだけにする。書き込みは job ごとに足す | apply |
+| `workflow.can_approve_pull_request_reviews` | `false` | `GITHUB_TOKEN` に PR を承認させない。許すと、書き込みのできる人が、自分のブランチの workflow で PR を承認できる | apply |
+| `fork_pr_approval_policy` | `first_time_contributors` | 初めての人の fork の PR では、workflow を動かす前に承認を求める | apply |
+| `retention_days` | `90` | artifact とログを 90 日残す | apply |
+
+### 組織
+
+宣言の場所は `settings.json` の `organization` と `checks.organization` です。
+組織の設定は、組織の全リポジトリに効きます。リポジトリが個人のものなら、plan と apply はこの節を飛ばします。
+
+| 項目 | 値 | 役割 | 扱い |
+|---|---|---|---|
+| `actions.enabled_repositories` | `all` | 組織のどのリポジトリでも Actions を使える | apply |
+| `actions.allowed_actions` | `all` | 組織の側で action を絞らない。絞るとリポジトリの設定より優先される | apply |
+| `actions.sha_pinning_required` | `false` | 組織の側で SHA の固定を強制しない | apply |
+| `actions_workflow.default_workflow_permissions` | `read` | 組織の既定も読み取りだけにする | apply |
+| `actions_workflow.can_approve_pull_request_reviews` | `false` | 組織の側でも `GITHUB_TOKEN` の承認を許さない。組織で許すと、リポジトリの管理者がリポジトリの側で承認を許せるようになる | apply |
+| `settings.default_repository_permission` | `read` | 組織のメンバーの基本の権限。メンバーになっただけでは書き込めない | apply |
+| `plan` | `free` | 組織の ruleset は Team 以上のプランでしか使えない。このリポジトリは、リポジトリの ruleset だけを使う | 読むだけ |
+| `two_factor_requirement_enabled` | `false` | メンバーに 2 要素認証を求めていない | 読むだけ |
+
+2 要素認証の必須は、API では変えられません。組織の Settings、Authentication security で変えます。
+
+### environment
+
+宣言の場所は `settings.json` の `environments.automerge` です。App の鍵を置く environment です。
+
+| 項目 | 値 | 役割 | 扱い |
+|---|---|---|---|
+| `branches` | `["main"]` | main の workflow だけが鍵を読める。ほかのブランチに足した workflow からは読めない | apply |
+| `can_admins_bypass` | `true` | 管理者が保護の規則を免除され、この environment へ強制的にデプロイできる。使えるブランチの制限も免除されるかは、公式の文書に記述が無い | 読むだけ |
+| `wait_timer` | `0` | 待ち時間を置かない | apply |
+| `reviewers` | `[]` | 鍵を使う job に、人の承認を求めない。求めると自動マージが人の操作待ちになる | apply |
+| `variables` | `AUTOMERGE_APP_ID` | App の ID。名前だけを宣言する | 読むだけ |
+| `secrets` | `AUTOMERGE_APP_PRIVATE_KEY` | App の秘密鍵。名前だけを宣言する | 読むだけ |
+
+`can_admins_bypass` は GET の応答にはありますが、environment を変える API の引数として公式の文書に載っていません。
+そのため apply では変えず、違えば「!」で知らせます。
+確かめる場所は、リポジトリの Settings、Environments、`automerge` の Allow administrators to bypass configured protection rules です。
+
+使えるブランチは、名前と種類（branch か tag か）の組で比べます。同じ名前の tag の規則は、別のものとして消します。
+変数と secret は、宣言に無い名前があっても「!」で知らせます。
+
+### リポジトリ変数と secret
+
+| 項目 | 値 | 宣言の場所 | 扱い |
+|---|---|---|---|
+| リポジトリ変数 | なし | `settings.json` の `variables` | apply |
+| Actions の secret | なし | `settings.json` の `checks.actions_secrets` | 読むだけ |
+| Dependabot の secret | なし | `settings.json` の `checks.dependabot_secrets` | 読むだけ |
+
+リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にすると、開発用の依存の minor も自動マージの対象になります。今は置いていません。
+secret は値をファイルに置けないので、名前だけを比べます。
+
+### ラベル
+
+宣言の場所は `settings.json` の `labels` で、扱いは apply です。
+振り分けが使うのは `automerge` と `needs-review` です。`dependencies` などは、Dependabot が PR に付けます。
+セキュリティアップデートの PR を出す job も、`dependencies` と `needs-review` を付けます。
+宣言に無いラベルは、apply が消します。
+
+### ruleset
+
+宣言の場所は `settings.json` の `rulesets` に並べた 3 つのファイルで、扱いは apply です。
+3 つとも `enforcement` は `active` です。
+
+| ruleset | 対象 | 規則 | 免除する相手（bypass） |
+|---|---|---|---|
+| `main` | 既定のブランチ | 削除と強制 push の禁止、PR、必須のチェック `all-green`、マージキュー | なし |
+| `owners` | 既定のブランチ | PR にコード所有者のレビューを求める | 自動マージの App（`exempt`） |
+| `tags` | 全部のタグ | 作成、更新、削除の禁止 | リポジトリの管理者の役（`RepositoryRole` の 5、`always`） |
+
+`main` と `owners` の PR の規則の引数は次のとおりです。役割は `main` の値についての説明です。
+`require_extra_approval_for_unattributed_changes` の役割は、公式の文書の「Additional approval for unattributed Copilot pull requests」の説明から対応づけました。
+文書は API の項目名を挙げていません。
+
+| 引数 | `main` | `owners` | 役割 |
+|---|---|---|---|
+| `required_approving_review_count` | `1` | `1` | 承認 1 件を求める。App の承認でも数に入る |
+| `require_last_push_approval` | `true` | `false` | 最後の push のあとの承認を求める。push した人の承認は数えない |
+| `dismiss_stale_reviews_on_push` | `true` | `false` | push で古い承認を取り消す |
+| `required_review_thread_resolution` | `true` | `false` | 未解決のスレッドが残る PR を通さない |
+| `require_code_owner_review` | `false` | `true` | コード所有者のレビューは `owners` で求める |
+| `allowed_merge_methods` | `["squash"]` | `["squash"]` | squash だけを許す |
+| `required_reviewers` | `[]` | `[]` | パスごとに、レビューを必須にする相手を置かない |
+| `dismissal_restriction` | 無効 | 無効 | 承認を取り消せる人を絞らない |
+| `require_extra_approval_for_unattributed_changes` | `true` | `true` | Copilot が人に紐づかない形で開いた PR に、承認を 1 件多く求める（公開プレビュー） |
+
+`owners` が App を免除するのは、App がコード所有者になれないためです。
+App が通す PR を、ロックファイルだけを変える Dependabot の PR に絞るのは、`.github/scripts/dependabot_merge.py` の振り分けです。ruleset はこの絞り込みを強制しません。
+App の名前は、ファイルには `app` として書きます。plan と apply が、名前を App の ID に置き換えます。
+
+必須のチェックとマージキューの引数は、`ruleset.json` に書いたとおりです。
+`all-green` は GitHub Actions（`integration_id` 15368）が出すものに限ります。
+マージキューは squash で、5 件まで一度にまとめ、30 分応答の無い CI を失敗として扱います。
+
+plan は、規則の引数を GitHub が返すものと全部比べます。
+画面で引数を変えたときも、ファイルに無い引数が増えたときも、差として出ます。
+GitHub が新しい引数を足したときは、plan に差が出るので、その値をファイルに書き足します。
+id、作成日時、`current_user_can_bypass` のように、GitHub が付ける情報は比べません。
+
+### アクセスの経路
+
+宣言の場所は `settings.json` の `checks` で、扱いはすべて読むだけです。
+
+| 項目 | 値 | 役割 |
+|---|---|---|
+| `collaborators` | `kazufusa` の 1 人が `admin` | 書き込みのできる人を限る。増えたら plan が知らせる |
+| `branch_protection` | `[]` | 古い branch protection が無いこと。main は ruleset だけで守る |
+| `deploy_keys` | `[]` | 鍵で push できる経路が無いこと |
+| `webhooks` | `[]` | 外へイベントを送る経路が無いこと |
+| `codeowners_errors` | `[]` | CODEOWNERS に誤りが無いこと。誤りがあると、コード所有者へのレビューの依頼が付かない |
+
+組織の team は使いません。洗い出しの時点では、リポジトリに team の権限はありませんでした。plan は team を比べません。
+
+### パッケージ
+
+宣言の場所は `settings.json` の `checks.packages` です。
+リリースの workflow が、api のイメージを ghcr の `dependabot-merge-queue-lab/api` に push します。
+宣言の値は、visibility が `private` で、このリポジトリに結び付いていることです。
+
+この値は API では確かめられていません。今のトークンに `read:packages` が無く、plan は「?」で知らせます。
+`gh auth refresh -s read:packages` で権限を足すと、plan が読んで比べます。
+
+## GitHub App
+
+自動マージ用の App の宣言は、`settings.json` の `app` にあります。
+`create-app.py` は、この宣言から App の定義（manifest）を作ります。plan は、同じ宣言を実物の App と比べます。
+
+| 項目 | 値 | 扱い |
+|---|---|---|
+| `slug` | `kazufuuu-dependabot-automerge` | 読むだけ。App が無ければ「!」 |
+| `permissions` | `contents: write`、`metadata: read`、`pull_requests: write` | 読むだけ |
+| `events` | `[]`（購読しない） | 読むだけ |
+| `installation.repository_selection` | `selected` | 読むだけ |
+| `installation.repositories` | このリポジトリだけ | 画面 |
+| `public` | `false` | 画面 |
+| `webhook_active` | `false` | 画面 |
+| `description` | App の説明 | 作るときに使う。比べない |
+| `environment`、`id_variable`、`key_secret` | 鍵を置く environment と、変数と secret の名前 | 作るときに使う |
+
+App の権限は、API では変えられません。App の設定画面で変え、インストールの側で変更を承認します。
+そのため apply は App を変えず、違いを「!」で知らせます。
+plan は、App の権限とインストールの権限を別々に比べます。
+インストールの側だけが古いままなら、権限の変更の承認が済んでいないと分かります。
+
+### 権限ごとの用途
+
+| 権限 | 使う操作 | その権限でできてしまうこと |
+|---|---|---|
+| `pull_requests: write` | PR の承認。PR へのラベル `automerge` の付与。マージキューへの投入（auto-merge の有効化）。セキュリティアップデートの PR の作成 | どの PR でも承認、ラベル、コメント、閉じることができる。承認は `main` の承認 1 件に数えられる |
+| `contents: write` | マージキューへの投入。PR のブランチへ、バージョンを写すコミットを足す。セキュリティアップデートのブランチを作る | main 以外のブランチを作り、書き換え、消せる。Release を作れる |
+| `metadata: read` | GitHub が全部の App に付ける読み取りの権限 | リポジトリの基本の情報を読める |
+
+権限が広い分は、次の設定で抑えています。
+
+- main への直接の push、強制 push、削除は、ruleset `main` が止めます。`main` に免除する相手はいません
+- タグの作成、更新、削除は、ruleset `tags` が止めます。免除されるのは、リポジトリの管理者の役だけです
+- workflow のファイルは、`workflows` の権限が無いので、App では変えられません
+- 鍵は environment `automerge` に置き、main の workflow だけが読めます。人が main の workflow を変えるには、コード所有者のレビューが要ります
+- App のトークンは、作るたびに、このリポジトリだけに絞ります（`.github/scripts/dependabot_merge.py` の `app_token`）
+- トークンに付ける権限も、job ごとに、使う分だけに絞ります（「鍵を使う workflow と job」の表）
+
+App は ruleset `owners` で免除されています。
+そのため、鍵を使える人は、コード所有者のレビューなしで PR をキューに入れられます。
+鍵を main の workflow だけに閉じ込めるのは、このためです。
+
+### 鍵の置き場所と ID
+
+秘密鍵は、environment `automerge` の secret `AUTOMERGE_APP_PRIVATE_KEY` に置きます。リポジトリのファイルには置きません。
+App の ID は、environment `automerge` の変数 `AUTOMERGE_APP_ID` に置きます。
+
+App の ID とインストールの ID は秘密ではありませんが、リポジトリのファイルには書いていません。理由は次のとおりです。
+
+- App を作り直すと、ID が変わります。名前（slug）は、作り直しても同じにできます
+- ID を使うのはトークンを作るときだけで、そのときは鍵と一緒に要ります。鍵の隣の変数に置くと、作り直しで更新する場所が 1 か所で済みます
+- インストールの ID は、トークンを作るたびに `repos/<owner>/<repo>/installation` で引きます
+
+宣言には、ID ではなく名前（`app.slug`）を書きます。plan は、名前から引いた App の ID と、変数 `AUTOMERGE_APP_ID` の値を比べます。
+違えば「!」で知らせます。
+
+### 鍵を使う workflow と job
+
+3 つの job が鍵を使います。どれも `environment: automerge` を指定し、main の workflow として動きます。
+
+| workflow | job | App のトークンでする操作 | トークンに付ける権限 |
+|---|---|---|---|
+| `.github/workflows/dependabot-merge.yml` | `merge` | 振り分けを通った PR を承認し、ラベル `automerge` を付け、マージキューに入れる | `contents: write`、`pull_requests: write`、`metadata: read` |
+| `.github/workflows/version-sync.yml` | `push` | Dependabot の PR のブランチに、バージョンを写したファイルのコミットを足す | `contents: write`、`metadata: read` |
+| `.github/workflows/security-release.yml` | `open` | Python と Node のセキュリティアップデートのブランチを作り、PR を出し、ラベルを付ける | `contents: write`、`pull_requests: write`、`metadata: read` |
+
+トークンに付ける権限は、スクリプトに書いてあります（`dependabot_merge.py` の `MERGE_PERMISSIONS`、`version_sync.py` の `PUSH_PERMISSIONS`、`security_release.py` の `OPEN_PERMISSIONS`）。
+トークンを作るときに、この権限をインストールのトークンの API（`access_tokens`）に渡します。
+App が持たない権限は頼めません。単体テストで、どの組も `app.permissions` の範囲に収まることを確かめています。
+`merge` に `contents: write` を付けるのは、マージキューに入れる操作が、マージする権限を求めると見込んでいるためです。権限を外して試してはいません。
+`version-sync` の `push` は PR に触らないので、`pull_requests` を付けません。
+
+どの job も、PR の中身を checkout しません。main のファイルと、同じ workflow で先に動く、鍵を持たない job が渡した値だけを使います。
+
+## 読めない設定と比べていない設定
+
+次の項目は、今の認証では API で読めません。plan は「?」で知らせ、終了コードには数えません。
+
+| 項目 | 読めない理由 | 画面で確かめる場所 |
+|---|---|---|
+| App が公開でないこと | App の秘密鍵が要る | App の設定画面の Advanced。Make public のボタンが出ていれば非公開 |
+| App の Webhook が無効なこと | App の秘密鍵が要る | App の設定画面の General の Webhook。Active が外れていること |
+| App のインストール先のリポジトリ | App の秘密鍵が要る | 組織の Settings、GitHub Apps、App の Configure。Only select repositories で、このリポジトリだけ |
+| ghcr のパッケージの visibility と結び付き | トークンに `read:packages` が無い | リポジトリの Packages から、パッケージの Package settings |
+
+次の項目は、宣言にしていないか、plan が比べていません。
+
+| 項目 | 理由 | 確かめる場所 |
+|---|---|---|
+| App の説明（`app.description`） | 運用に効かない。作るときにだけ使う | App の設定画面の General |
+| リポジトリへの team の権限 | team を使わないので、宣言にしていない | リポジトリの Settings、Collaborators and teams |
+| リポジトリの code security configuration | 今の認証では読めない。組織の側の既定（GitHub recommended）は適用していない | 組織の Settings、Code security、Configurations |
+
+組織の 2 要素認証の必須と組織のプランは、API で読めますが変えられません。
+`checks.organization` で読んで比べるだけにしています。
+
+洗い出しの時点で空だったので、宣言にしていない項目もあります。組織の変数と secret、組織の ruleset、autolink、self-hosted runner、custom property、interaction limit です。
+
+これらを使い始めるときは、宣言に足します。

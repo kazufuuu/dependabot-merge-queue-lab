@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { fieldErrors, lastContactedLabel, parseContact } from "./contact";
 
 describe("parseContact", () => {
@@ -30,5 +30,29 @@ describe("lastContactedLabel", () => {
 
   it("7 日以上は日付で示す", () => {
     expect(lastContactedLabel({ ...base, lastContactedAt: "2025-12-01T12:00:00Z" }, now)).toBe("2025-12-01");
+  });
+
+  it("日付の区切りは日本時間で決める", () => {
+    // UTC では 1 月 9 日だが、日本時間では 1 月 10 日の 0 時 30 分。
+    expect(lastContactedLabel({ ...base, lastContactedAt: "2026-01-09T15:30:00Z" }, now)).toBe("今日");
+    // UTC では 1 月 1 日だが、日本時間では 1 月 2 日。
+    expect(lastContactedLabel({ ...base, lastContactedAt: "2026-01-01T16:00:00Z" }, now)).toBe("2026-01-02");
+  });
+
+  describe("動かす環境の TZ に依らない", () => {
+    afterEach(() => {
+      vi.unstubAllEnvs();
+    });
+
+    // 日付変更線の両側と、夏時間のある時間帯を選ぶ。
+    for (const tz of ["UTC", "America/Los_Angeles", "Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+      it(tz, () => {
+        vi.stubEnv("TZ", tz);
+        expect(lastContactedLabel({ ...base, lastContactedAt: "2026-01-10T01:00:00Z" }, now)).toBe("今日");
+        expect(lastContactedLabel({ ...base, lastContactedAt: "2026-01-09T15:30:00Z" }, now)).toBe("今日");
+        expect(lastContactedLabel({ ...base, lastContactedAt: "2026-01-07T12:00:00Z" }, now)).toBe("3 日前");
+        expect(lastContactedLabel({ ...base, lastContactedAt: "2025-12-01T12:00:00Z" }, now)).toBe("2025-12-01");
+      });
+    }
   });
 });

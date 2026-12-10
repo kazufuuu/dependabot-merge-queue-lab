@@ -1,0 +1,67 @@
+name: audit
+
+# 依存の既知の脆弱性を調べる。動かすコマンドは justfile のレシピで、手元と同じものを呼ぶ。
+# job とレシピは 1 対 1 で、名前も同じにしてある。落ちたときは、同じ名前のレシピを手元で動かせば再現できる。
+# 必須のチェック（ci.yml の all-green）には入れない。セキュリティアドバイザリは、コードを変えなくても増える。
+# 必須にすると、新しいセキュリティアドバイザリが出た時点で、依存を変えていない PR まで落ち、patch の自動マージも止まる。
+# 見つかったら、この workflow を失敗にして知らせる。直すのは Dependabot のセキュリティアップデート。
+# Terraform のプロバイダと GitHub Actions は、ここでは調べない。
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # セキュリティアドバイザリはコードを変えなくても増えるので、1 日 1 回 main を調べる。
+  schedule:
+    - cron: "11 0 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: audit-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Python は setup-python が入れ、uv にはダウンロードさせない。理由は ci.yml と同じ。
+env:
+  UV_PYTHON_DOWNLOADS: never
+
+jobs:
+  # uv.lock と api/uv.lock を調べる。uv は uv.lock に入っているバージョンを使う（uv audit は preview の機能）。
+  audit-python:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - name: バージョンを管理場所から読む
+        id: versions
+        run: python3 .github/scripts/versions.py show >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          version: ${{ steps.versions.outputs.uv }}
+          enable-cache: true
+      - run: uv run --locked just audit-python
+
+  # web/package-lock.json を調べる。ロックファイルだけを読むので、npm ci は要らない。
+  audit-web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6.0.3
+      - name: バージョンを管理場所から読む
+        id: versions
+        run: python3 .github/scripts/versions.py show >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7.0.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version-file: .python-version
+      - uses: astral-sh/setup-uv@v10.3.2
+        with:
+          version: ${{ steps.versions.outputs.uv }}
+          enable-cache: true
+      - run: uv run --locked just audit-web
