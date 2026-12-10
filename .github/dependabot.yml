@@ -91,8 +91,9 @@ updates:
       day: monday
       time: "09:30"
       timezone: Asia/Tokyo
-    cooldown:
-      default-days: 2 # 2026-12-11: 実験のために一時的に短くする。実験が終わったら 7 に戻す
+    # 2026-12-11: 実験のために cooldown を一時的に外す。実験が終わったら、次の 2 行を戻す。
+    # cooldown:
+    #   default-days: 2 # 2026-12-11: 実験のために一時的に短くする。実験が終わったら 7 に戻す
     open-pull-requests-limit: 10
     assignees: [kazufusa]
     commit-message:
