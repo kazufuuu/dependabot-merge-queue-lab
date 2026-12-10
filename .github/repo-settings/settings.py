@@ -331,11 +331,12 @@ def check_admin_bypass(name: str, want: dict, have: dict | None) -> list[str]:
     """
     if have is None or "can_admins_bypass" not in want or have.get("can_admins_bypass") == want["can_admins_bypass"]:
         return []
-    return [
+    note = (
         f"environment {name} の can_admins_bypass が {have.get('can_admins_bypass')} です。"
         f"environment の画面の Allow administrators to bypass configured protection rules を"
         f" {want['can_admins_bypass']} に合わせてください"
-    ]
+    )
+    return [note]
 
 
 def diff_names(kind: str, want: list[str], have: list[str], how: str) -> list[str]:
