@@ -91,9 +91,8 @@ updates:
       day: monday
       time: "09:30"
       timezone: Asia/Tokyo
-    # 2026-12-11: 実験のために cooldown を一時的に外す。実験が終わったら、次の 2 行を戻す。
-    # cooldown:
-    #   default-days: 2 # 2026-12-11: 実験のために一時的に短くする。実験が終わったら 7 に戻す
+    cooldown:
+      default-days: 7
     open-pull-requests-limit: 10
     assignees: [kazufusa]
     commit-message:
@@ -107,6 +106,9 @@ updates:
       # patch だけに絞ると、何も届かなくなる。
       - dependency-name: node
         update-types: ["version-update:semver-major"]
+      # 2026-12-11: 実験のために、Node の 24.23 以上を一時的に無視する。実験が終わったら、次の 2 行を消す。
+      - dependency-name: node
+        versions: [">= 24.23.0"]
       # Terraform は、patch、minor、major のどれも出す。
 
   - package-ecosystem: github-actions
