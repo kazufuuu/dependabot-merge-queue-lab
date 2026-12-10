@@ -81,6 +81,7 @@ updates:
   # Dependabot はそこを書き換えられない。
   # Dependabot 用の dependabot/Dockerfile を上げさせ、version-sync の workflow が .python-version などへ写す。
   # cooldown は Docker Hub のイメージにしか効かないので、Dependabot 用の Dockerfile には Docker Hub のイメージを書く。
+  # 日数は、タグが Docker Hub に push された時刻から数える。cooldown を消しても、既定の 3 日がかかる。
   # uv は、ここには置かない。直下の uv の設定が、ライブラリと同じく、pyproject.toml の開発用の依存として上げる。
   - package-ecosystem: docker
     directory: /dependabot

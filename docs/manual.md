@@ -70,7 +70,7 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 届く量の目安は次のとおりです。
 
 - 人が判断する PR は、依存ごとに、新しい minor や major が出た週に 1 本です。GitHub Actions は週に 1 本です
-- Python と Node のランタイム、Terraform 本体は、対象ごとに 1 本です。新しいバージョンが出ると、同じ PR が作り直される作りですが、Dependabot が自分から作り直すところは、実物では確かめていません。`@dependabot recreate` で頼むと、Node の PR は新しいバージョンで作り直されました（README の「バージョンの更新の流れ」）
+- Python と Node のランタイム、Terraform 本体は、対象ごとに 1 本です。新しいバージョンが出ると、同じ PR が作り直される作りですが、新しいバージョンで Dependabot が自分から作り直すところは、実物では確かめていません。`@dependabot recreate` で頼むと、Node の PR は新しいバージョンで作り直されました。main のバージョンが変わったときは、新しい PR に置き換わるか、同じ PR のまま作り直されました（README の「バージョンの更新の流れ」）
 - 自動で入る PR は週に最大 17 本です。範囲の中の patch が出うるライブラリの数です
 - 検証の初回（2026-11-15）は、溜まっていた更新がまとめて出て、1 回の実行で 13 本の PR が出ました。その日の終わりに開いていた PR は 14 本です。2 週目以降の本数は測っていません
 
@@ -92,7 +92,7 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 マージキューの中の CI で落ちた PR は、キューから外れて、開いたままになります。自動マージの PR なら、`needs-review` ラベルが付いて人に回る作りです。キューで落ちても PR の head のチェックは成功のまま残るので、振り分けは PR のタイムラインの記録で見分けます。人がキューから手で外した PR も、人に回します。Dependabot が rebase すると、その PR はもう一度自動マージの候補になります。
 キューの CI で落ちて人に回る動きは、2026-12-11 に実物で確かめました（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)）。外れた記録の reason は `failed_checks` でした。人が手で外した場合、人に回すと決めた PR を振り分けがキューから外す操作、rebase のあとで候補に戻る動きは、単体テストで確かめただけです。
 
-入れない更新は PR を閉じます。Dependabot は、そのバージョンを出し直しません。次のバージョンが出ると、新しい PR が出ます。
+入れない更新は PR を閉じます。Dependabot は、そのバージョンを通常の実行では出し直しません（Dependabot が閉じた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) で確かめた）。次のバージョンが出ると、新しい PR が出ます。
 
 ### テストが落ちた更新
 
@@ -313,12 +313,15 @@ PR に人が回った理由は、その PR のコメントにも書いてあり�
 | App が承認したのに「レビューが必要」のまま | App 自身が最後に push した PR は、App の承認では通らない | 人が承認する。Python と Node のランタイム、Terraform 本体の PR は、この形になる |
 | 手元で「No interpreter found for Python ...」と出る | 手元の uv が古く、その Python をまだ知らない | `uv self update` で uv を更新する。CI では起きない（Python は setup-python が入れる） |
 | Dependabot アラートがあるのに、修正の PR が出ない。エラーも無い | 分かっていない。pytest のアラートが直下と `api/` の 2 つにあり、直下のアラートにだけ PR が出た | アラートの画面の「Create Dependabot security update」を押す。この検証では押しても PR は出なかった。出ないときは通常の更新の PR で上げる（この検証では、[PR #82](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/82) と [PR #84](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/84) で上げ、アラートは 2 件とも閉じた） |
-| ランタイムや Terraform 本体の PR が main と衝突した。`@dependabot rebase` が断られる | `.python-version` などのバージョンを書き換えるコミットが足されていて、そのコミットに目印（`[dependabot skip]`）が無いと、Dependabot は「ほかの人が編集した」とみなす。目印を入れる前の PR で起きた。目印のあるコミットで `@dependabot rebase` がどうなるかは、まだ確かめていない | `@dependabot recreate` とコメントする。Dependabot が「更新しない」とコメントした PR には、`version-sync` がこの方法を 1 回だけコメントする。作り直され、バージョンを写すコミットも足し直される（Node と Terraform の PR で確かめた。同じ時に頼んだ Python の PR には、1 時間たっても反応が無かった。理由は分かっていない）。2026-12-11 00:12（JST）に 3 本へ頼んだときは、Node の PR だけが作り直された。足し直されたコミットには目印が入った。Python と Terraform の PR は、10 分あまりたっても作り直されていない |
-| ランタイムの PR が「Superseded by」で閉じられ、別の PR が出た | main のバージョンが変わったとき、Dependabot が新しい PR を出し、古い PR を閉じた。目印のあるコミットが足された Node の PR（#102）で、1 回見た（2026-12-11。実験で main の Node を下げた）。理由は確かめていない。同じ PR への force push ではなかった | 新しい PR（[PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134)）を見る。`version-sync` が、新しい PR にもコミットを足す |
+| ランタイムや Terraform 本体の PR が main と衝突した。`@dependabot rebase` が断られる | `.python-version` などのバージョンを書き換えるコミットが足されていて、そのコミットに目印（`[dependabot skip]`）が無いと、Dependabot は「ほかの人が編集した」とみなす。目印を入れる前の PR で起きた。目印のあるコミットで `@dependabot rebase` がどうなるかは、まだ確かめていない | `@dependabot recreate` とコメントする。Dependabot が「更新しない」とコメントした PR には、`version-sync` がこの方法を 1 回だけコメントする。作り直され、バージョンを写すコミットも足し直される（Node と Terraform の PR で確かめた。同じ時に頼んだ Python の PR には、1 時間たっても反応が無かった。理由は分かっていない）。2026-12-11 00:12（JST）に 3 本へ頼んだときは、Node の PR だけが作り直された。足し直されたコミットには目印が入った。Python と Terraform の PR は、2 時間あまりたっても作り直されていない |
+| ランタイムの PR が「Superseded by」で閉じられ、別の PR が出た | 目印のあるコミットが足された PR で、2026-12-11 に 2 回起きた。main の Node を下げたとき（#102 から #134）と、Node の新しいバージョンを無視させたとき（#134 から #140）。理由は確かめていない。main の Node を戻したときは、同じ PR のまま作り直された（#134） | 新しい PR（今は [PR #140](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/140)）を見る。`version-sync` が、新しい PR にもコミットを足す |
+| 新しいバージョンが出ているのに、ランタイムや Terraform 本体の PR が古いまま。エラーは無い。Dependabot のログには created と出る | PR に目印の無いコミットが足されている。Dependabot は新しい PR の作成を求めるが、PR は作られない。作るかどうかは GitHub のサービスの側で決まると見ている。その判定は公開されていない（Terraform 本体の [PR #103](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/103) で見た。1.17.3 が cooldown を過ぎても、1.17.1 のまま） | `@dependabot recreate` とコメントする。反応が無いときは、人がバージョンを上げる PR を出すか、PR を閉じる。閉じたあとに新しい PR が出るかは、確かめていない |
+| 閉じた PR と同じバージョンの PR が出ない。ログに「Pull request #134 already exists」と出る。#134 は閉じている | Dependabot は、閉じた PR と同じバージョンを、通常の実行では出し直さない | 同じ依存の開いている PR に `@dependabot recreate` とコメントする。[PR #140](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/140) は、頼むと 24.23.0 で作り直された（2026-12-11） |
 | 自動マージの PR に `needs-review` が付いた。PR のチェックは全部通っている | マージキューの CI で落ち、キューから外れた。PR のコメントに、外れた理由（reason）が出る（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135) では `failed_checks`） | キューの CI の実行（ブランチ `gh-readonly-queue/main/pr-<番号>-…`）のログを見る。直せないときは、人が判断する |
 | Dependabot が PR を作り直さない | Dependabot は、コメントの依頼に反応しないことがある。Dependabot の実行が起きても、開いている PR を「すでにある」（already exists）と扱い、作り直さないことがある。どちらもこちらでは直せない（[PR #78](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/78) で見た） | 人が衝突を直して入れるか、閉じて次のバージョンを待つ。Dependabot の設定の `directory` を変えると、新しい PR が出直す（Dependabot 用の Dockerfile を移したときに見た。古い PR は残るので、人が閉じる）。実行を起こすには、`.github/dependabot.yml` の設定（時刻など）を変える。1 か所の時刻を変えただけで、全部の設定の実行が起きた。1 つの設定だけを起こすことは、できなかった。注意書きだけを変えた push でも、全部の設定の実行が起きたことがある |
 | Dependabot 用の Dockerfile から外した依存の PR が、開いたまま残る | Dependabot は、設定から外れた依存を確かめなくなる。その PR を閉じもしない（uv を Dependabot 用の Dockerfile から外したあとの [PR #74](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/74) で見た。人が閉じた） | 人が PR を閉じる。ブランチは閉じたあとに消す |
-| main に push できない | ruleset が PR とレビューと CI を求めている | PR を出す。人が 1 人の組織では自分の PR を承認できない |
+| main に push できない | ruleset が PR とレビューと CI を求めている | PR を出す。人が 1 人の組織では、自分の PR を承認できない。「人が 1 人の組織で、人の PR を main に入れる手順」で入れる |
+| 必須のチェック `all-green` が「実行中」の表示のまま止まる。job は成功で終わっている | 分かっていない。1 回あった（[PR #138](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/138)、2026-12-11） | workflow `ci` を動かし直す（Re-run）。#138 では、動かし直すと通った |
 
 Dependabot の実行ログは、リポジトリの Insights、Dependency graph、Dependabot から見られます。
 
@@ -332,6 +335,25 @@ Dependabot の実行ログは、リポジトリの Insights、Dependency graph�
 | 悪い更新を戻す | その PR を打ち消す PR を出す。人が出す PR なので、通常のレビューを通る |
 
 workflow の無効化と再開は、実物で確かめました。
+
+### 人が 1 人の組織で、人の PR を main に入れる手順
+
+人が 1 人だけの組織では、自分の PR を自分で承認できません。人が 2 人以上いれば、ほかの人が承認するので、この手順は要りません。
+この検証では、ruleset を一時的に緩めて、人の PR を入れました（[PR #130](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/130)、#133、#136、#137、#138、#139、#141）。
+緩めるのは、ruleset `owners`、`main` の承認の数、`main` の最後の push のあとの承認の 3 つです。マージキューと必須のチェックは、有効のまま残します。
+スクリプトは用意していません。ruleset の変更は、`gh api` で ruleset を読み、値を書き換えて PUT で送ります。
+
+1. PR を出す
+2. ruleset `owners` を無効にする（`enforcement` を `disabled` にする）
+3. ruleset `main` の PR の規則で、`required_approving_review_count` を 0 に、`require_last_push_approval` を false にする
+4. PR に auto-merge が付いていれば、外してから付け直す。ruleset を緩めても、付いていた auto-merge は動き出さない
+5. マージキューが CI を動かし直し、main に入れるのを待つ
+6. ruleset `owners` を有効に戻し（`enforcement` を `active` にする）、`main` の 2 つの値を元（1 と true）に戻す
+7. ruleset を GET で読み直し、有効に戻ったことを確かめる。続けて `uv run just settings-plan <owner>/<repo>` を動かし、宣言と同じだと出ることを確かめる
+
+戻す操作が失敗することがあります。2026-12-11 02:11（JST）ごろ、`owners` を有効に戻す PUT が、数分の間 HTTP 500 を返し続けました。その間、`owners` は無効のままでした。
+02:16 ごろに PUT が通り、`settings-plan` で宣言と同じことを確かめました。戻したあとは、成功の応答だけで済ませず、読み直して確かめてください。
+`uv run just settings-apply <owner>/<repo>` でも、ruleset を宣言のとおりに戻せます。`settings-apply` は、ruleset をほかの操作より先に反映します。この検証では、戻すのに `settings-apply` は使っていません。
 
 ### 定期の作業
 

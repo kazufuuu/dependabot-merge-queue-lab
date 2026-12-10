@@ -243,6 +243,8 @@ App がしないことは次のとおりです。
 ruleset は「自分の PR を自分で承認できない」ので、ruleset を入れたあとは、main を変える手段がありません。
 そのため、main の変更のたびに、main にかかる ruleset を無効にし、push し、すぐ有効に戻しました。2026-11-18 までの回数は 77 回です（11-14 に 15 回、11-15 に 43 回、11-16 に 10 回、11-18 に 9 回）。11-18 の 9 回は、ダイジェストの試しと、その戻しと reset、リリースの SBOM の作業、ここまでの知見の文書への記載で、main を変えたぶんです。
 11-15 の途中からは、`owners-lockfiles` と `owners-others` も同時に無効にしています。2026-12-05 からは、この 2 つに代わる `owners` を無効にしています。無効の時間はそれぞれ数秒です。
+2026-12-11 からは、push をやめ、PR をマージキューで入れています（[PR #130](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/130) ほか、2026-12-11 02:19（JST）までに 7 本）。緩めるのは、ruleset `owners`、`main` の承認の数、`main` の最後の push のあとの承認の 3 つです。マージキューと必須のチェックは有効のままです。手順は [manual.md](manual.md) の「人が 1 人の組織で、人の PR を main に入れる手順」にあります。
+2026-12-11 02:11（JST）ごろ、`owners` を有効に戻す API（PUT）が、数分の間 HTTP 500 を返し続けました。その間、`owners` は無効のままでした。02:16 ごろに通り、`settings-plan` で宣言と同じことを確かめました。
 リリースの試しのタグ（`v*`）を打つときは、tags の ruleset は無効にしていません。リポジトリの所有者は、tags の ruleset で免除した管理者の役（RepositoryRole）なので、そのまま打てました。
 組織の監査ログには ruleset の変更として残るはずです。
 人が 2 人以上いる組織では、この操作は要りません。
@@ -257,18 +259,19 @@ cooldown は 7 日に設定しています。ただし、配布元によって�
 
 | 配布元 | cooldown | 確かめ方 | 実例 |
 |---|---|---|---|
-| Docker Hub のイメージ | 効く | このリポジトリの Dependabot の実行 | cooldown の中のバージョンを避けて、1 つ前が選ばれた。terraform は 1.17.1（1.17.2 は公開 3 日後）、node は 24.22.2、python は 3.13.17。ログは「Skipping tag 1.17.2 due to cooldown period」 |
+| Docker Hub のイメージ | 効く。日数は、タグが Docker Hub に push された時刻から数える | このリポジトリの Dependabot の実行 | cooldown の中のバージョンを避けて、1 つ前が選ばれた。terraform は 1.17.1（1.17.2 は公開 3 日後）、node は 24.22.2、python は 3.13.17。ログは「Skipping tag 1.17.2 due to cooldown period」。`node:24.24.0-slim` は、nodejs.org の公開（12-07）から 3 日を過ぎても、Docker Hub への push（12-10 02:51、JST）から 1 日たたないうちは飛ばされた |
 | Docker Hub 以外のイメージ（ghcr.io など） | 効かない | このリポジトリの Dependabot の実行 | ghcr.io の uv は、公開 2 日後の 0.13.8 が選ばれた（[PR #23](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/23)）。ログは「No verified registry publication date source for ghcr.io; skipping cooldown for astral-sh/uv:0.13.8」 |
 | PyPI | 効く | このリポジトリの Dependabot の実行 | humanize は 4.17.0（公開 2 日後）ではなく 4.16.0 が選ばれた。ログは「Filtered out 1 versions due to cooldown」 |
 | npm | 効く | 手元で Dependabot の本体を動かした | libphonenumber-js は、公開 4 日後の 1.13.16 が提案されなかった。cooldown を 0 日にすると提案された |
 | Terraform のレジストリ | 効く | 手元で Dependabot の本体を動かした | hashicorp/azurerm は、公開 1 日後の 5.14.0 が提案されなかった。cooldown を 0 日にすると提案された |
 | GitHub Actions | 効く。ただし数え方が違う | 手元で Dependabot の本体を動かした | 公開 4 日後のバージョンは提案されず、1 つ前のバージョンが提案された。日数は、公開日ではなく、タグが指すコミットの日付で数えていた。古いコミットにあとからタグを付けたバージョンは、公開の直後でも cooldown を通る |
 | セキュリティアップデート | かからない | 試していない | GitHub の仕様では、cooldown はセキュリティアップデートにかからない。このリポジトリで Dependabot が出したセキュリティアップデートは、どれも公開から 7 日以上たったバージョンだったので、実例にならない |
-| Python と Node の、セキュリティアップデート（`security-release`） | かからない | このリポジトリの実行 | nodejs.org で 2026-12-07 に公開された Node 24.24.0 の PR が、3 日後に出た（[PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)）。同じころに Dependabot が作り直した Node の PR（[PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102)）は、24.24.0 ではなく 24.23.0 を選んだ。#102 を置き換えた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) も、24.23.0 を選んだ。cooldown によるものと見ているが、Dependabot のログでは確かめていない |
+| Python と Node の、セキュリティアップデート（`security-release`） | かからない | このリポジトリの実行 | nodejs.org で 2026-12-07 に公開された Node 24.24.0 の PR が、3 日後に出た（[PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)）。同じころに Dependabot が作り直した Node の PR（[PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102)）は、24.24.0 ではなく 24.23.0 を選んだ。#102 を置き換えた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) も、24.23.0 を選んだ。Dependabot のログには「Skipping tag 24.24.0-slim due to cooldown period」と出ていて、cooldown によるものと確かめた（[実行 48582107139](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48582107139)） |
 
 「手元で動かした」は、Dependabot の本体（dependabot-core）を dependabot CLI で動かした結果です。GitHub のサービス上の実行ではありません。
 Docker Hub 以外で効かない理由は、Dependabot の実装にあります（dependabot-core の `docker/lib/dependabot/docker/update_checker.rb`）。イメージの公開日を取る処理が Docker Hub にしか無く、取れないときは cooldown を飛ばします。ghcr.io に限らず、Docker Hub 以外のレジストリは同じ扱いです。
-cooldown を設定に書かない場合も、Dependabot の本体は 3 日の cooldown をかけます。
+cooldown を設定に書かない場合も、Dependabot の本体は 3 日の cooldown をかけます（dependabot-core の `DEFAULT_COOLDOWN_DAYS = 3`）。GitHub の文書（Dependabot options reference）にも、同じ記述があります。
+2026-12-11 に、Dependabot 用の Dockerfile の設定で、cooldown を 2 日にし（[PR #137](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/137)）、次に消しました（[PR #138](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/138)）。どちらでも、`node:24.24.0-slim` は cooldown で飛ばされました。実験のあと、7 日に戻しました（[PR #139](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/139)）。
 
 自動マージの対象になるのは、ロックファイルだけを変える更新です。配布元は PyPI、npm、Terraform のレジストリの 3 つです。
 コンテナイメージと GitHub Actions の更新は、バージョンを書いたファイルが変わるので、cooldown が効くかどうかに関係なく、コード所有者のレビューを通ります。
