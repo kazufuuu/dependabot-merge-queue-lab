@@ -217,6 +217,10 @@ secret は値をファイルに置けないので、名前だけを比べます�
 App が通す PR を、ロックファイルだけを変える Dependabot の PR に絞るのは、`.github/scripts/dependabot_merge.py` の振り分けです。ruleset はこの絞り込みを強制しません。
 App の名前は、ファイルには `app` として書きます。plan と apply が、名前を App の ID に置き換えます。
 
+人が 1 人だけの組織で人の PR を main に入れるときは、ruleset を一時的に緩めます。
+変えるのは、`owners` の `enforcement`、`main` の `required_approving_review_count`、`require_last_push_approval` の 3 つです。マージキューと必須のチェックは変えません。
+手順は [manual.md](manual.md) の「人が 1 人の組織で、人の PR を main に入れる手順」にあります。戻したあとは、`uv run just settings-plan <owner>/<repo>` で宣言と同じことを確かめます。
+
 必須のチェックとマージキューの引数は、`ruleset.json` に書いたとおりです。
 `all-green` は GitHub Actions（`integration_id` 15368）が出すものに限ります。
 マージキューは squash で、5 件まで一度にまとめ、30 分応答の無い CI を失敗として扱います。
