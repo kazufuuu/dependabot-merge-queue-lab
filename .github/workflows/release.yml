@@ -13,6 +13,9 @@ permissions:
   packages: write # ghcr にイメージを push する
   id-token: write # 証明（attestation）の署名に使う OIDC
   attestations: write # 証明を残す
+  # 証明を ghcr に push したとき、保管の記録（storage record）を作るのに使う。
+  # actions/attest は、組織が持つリポジトリでだけ記録を作る。個人のリポジトリでは使わない。
+  artifact-metadata: write
 
 concurrency:
   group: release-${{ github.ref }}
@@ -65,11 +68,10 @@ jobs:
         with:
           version: ${{ steps.versions.outputs.uv }}
           enable-cache: true
+      # npm sbom を動かすためだけに使う。依存は入れないので、npm のキャッシュは使わない。
       - uses: actions/setup-node@v7.0.0
         with:
           node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: web/package-lock.json
 
       - name: ghcr にログインする
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
@@ -107,11 +109,12 @@ jobs:
       # フロントエンドのライブラリ（date-fns など）は、ビルドで出荷されるファイルに入るが、node_modules としては
       # 残らないので、イメージのスキャンには出ない。web/package-lock.json から、本番の依存だけの SBOM を別に作る。
       # 開発用の依存（テストや型のツール）は入れない。それらはビルドのときだけ使い、出荷されない。
+      # --package-lock-only で、ロックファイルだけを読む。依存を入れないので、パッケージの install script は動かない。
+      # この job は ghcr に push する権限と、署名に使う OIDC を持つ。外のコードを、ここでは動かさない。
       - name: フロントエンドの本番の依存の SBOM を作る
         working-directory: web
         run: |
-          npm ci --no-audit --no-fund
-          npm sbom --sbom-format spdx --omit dev > "$GITHUB_WORKSPACE/web.sbom.spdx.json"
+          npm sbom --package-lock-only --sbom-format spdx --omit dev > "$GITHUB_WORKSPACE/web.sbom.spdx.json"
           echo "フロントエンドの本番の依存の数: $(jq '.packages | length' "$GITHUB_WORKSPACE/web.sbom.spdx.json")"
 
       # 署名付きの証明。イメージのダイジェストに結び付く。公開リポジトリなので、契約なしで使える。
@@ -122,7 +125,8 @@ jobs:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}
           push-to-registry: true
-      - uses: actions/attest-sbom@v4.1.0
+      # SBOM の証明。actions/attest-sbom は非推奨になり、actions/attest に移った。sbom-path を渡すと SBOM の証明になる。
+      - uses: actions/attest@v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.image.outputs.digest }}

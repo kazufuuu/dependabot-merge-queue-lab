@@ -1,5 +1,12 @@
+import contextlib
+import io
 import json
+import os
+import subprocess
+import sys
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import dependabot_merge
@@ -609,6 +616,160 @@ class ApplyTriageTest(unittest.TestCase):
         self.assertIn("dequeuePullRequest", calls[0][3])
         self.assertIn("id=PR_1", calls[0])
         self.assertEqual([c[1] for c in calls[1:]], ["edit", "edit", "comment"])
+
+
+
+class MainTest(unittest.TestCase):
+    """1 本の PR で失敗しても、残りの PR を続け、最後に 0 以外で終わる。"""
+
+    def run_main(self, mode: str, pulls: list[dict], errors=(), apply=None, token=None):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        output = Path(directory.name) / "output.txt"
+        output.touch()
+
+        def fake_fetch(repo, policy, errors_out=None):
+            errors_out.extend(errors)
+            return pulls
+
+        env = {
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_OUTPUT": str(output),
+            "AUTOMERGE_APP_ID": "1",
+            "AUTOMERGE_APP_PRIVATE_KEY": "key",
+        }
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(sys, "argv", ["dependabot_merge.py", mode]),
+            mock.patch.object(dependabot_merge, "fetch_pull_requests", side_effect=fake_fetch),
+            mock.patch.object(dependabot_merge, "apply_triage", side_effect=apply) as triage,
+            mock.patch.object(dependabot_merge, "apply_merge", side_effect=apply) as merge,
+            mock.patch.object(dependabot_merge, "app_token", side_effect=token or (lambda *a: "t")) as app,
+            contextlib.redirect_stdout(io.StringIO()) as stdout,
+        ):
+            code = dependabot_merge.main()
+        return code, output.read_text(), triage, merge, app, stdout.getvalue()
+
+    def human(self, number: int) -> dict:
+        return pr(number=number, head_pushers=["mallory"])
+
+    def test_one_failing_pr_does_not_stop_the_rest(self):
+        def apply(plan, pr, repo, *rest):
+            if plan.number == 1:
+                raise RuntimeError("boom")
+
+        pulls = [self.human(1), self.human(2), pr(number=3)]
+        code, output, triage, _, _, stdout = self.run_main("triage", pulls, apply=apply)
+        self.assertEqual(code, 1)
+        self.assertEqual([c.args[0].number for c in triage.call_args_list], [1, 2, 3])
+        self.assertEqual(output, "to_merge=1\n")
+        self.assertIn("#1: RuntimeError: boom", stdout)
+
+    def test_unexpected_error_in_one_pr_is_caught_too(self):
+        broken = pr(number=1)
+        del broken["commits"]  # 判定の途中で KeyError になる
+        code, output, triage, _, _, stdout = self.run_main("triage", [broken, self.human(2)])
+        self.assertEqual(code, 1)
+        self.assertEqual([c.args[0].number for c in triage.call_args_list], [2])
+        self.assertEqual(output, "to_merge=0\n")
+        self.assertIn("#1: KeyError", stdout)
+
+    def test_pr_that_could_not_be_read_fails_the_run(self):
+        code, output, triage, _, _, stdout = self.run_main("triage", [self.human(2)], errors=[(7, RuntimeError("gh"))])
+        self.assertEqual(code, 1)
+        self.assertEqual(triage.call_count, 1)
+        self.assertEqual(output, "to_merge=0\n")
+        self.assertIn("#7: RuntimeError: gh", stdout)
+
+    def test_merge_continues_after_a_failure(self):
+        def apply(plan, pr, repo, *rest):
+            if plan.number == 1:
+                raise RuntimeError("boom")
+
+        code, _, _, merge, app, _ = self.run_main("merge", [pr(number=1), pr(number=2)], apply=apply)
+        self.assertEqual(code, 1)
+        self.assertEqual([c.args[0].number for c in merge.call_args_list], [1, 2])
+        self.assertEqual(app.call_args.args[3], dependabot_merge.MERGE_PERMISSIONS)
+
+    def test_no_failure_is_zero(self):
+        code, output, *_ = self.run_main("triage", [self.human(1), pr(number=2)])
+        self.assertEqual(code, 0)
+        self.assertEqual(output, "to_merge=1\n")
+
+
+class FetchErrorsTest(unittest.TestCase):
+    def test_errors_are_collected_and_the_rest_is_read(self):
+        nodes = [{**pr_node("dependabot/a"), "number": 1}, {**pr_node("dependabot/b"), "number": 2}]
+        calls = []
+
+        def fake_gh(*args, token=None):
+            calls.append(args)
+            if len(calls) == 1:
+                raise RuntimeError("rate limited")
+            return json.dumps({"total_count": 0, "workflow_runs": []})
+
+        errors = []
+        with (
+            mock.patch.object(dependabot_merge, "fetch_nodes", return_value=nodes),
+            mock.patch.object(dependabot_merge, "gh", side_effect=fake_gh),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            pulls = fetch_pull_requests("owner/repo", POLICY, errors)
+        self.assertEqual([p["number"] for p in pulls], [2])
+        self.assertEqual([(n, str(e)) for n, e in errors], [(1, "rate limited")])
+
+    def test_without_an_error_list_the_error_is_raised(self):
+        with (
+            mock.patch.object(dependabot_merge, "fetch_nodes", return_value=[pr_node("dependabot/a")]),
+            mock.patch.object(dependabot_merge, "gh", side_effect=RuntimeError("rate limited")),
+            self.assertRaises(RuntimeError),
+        ):
+            fetch_pull_requests("owner/repo", POLICY)
+
+
+class AppTokenTest(unittest.TestCase):
+    def request_body(self, permissions: dict[str, str]) -> dict:
+        requests = []
+
+        def fake_urlopen(request, timeout):
+            requests.append(request)
+            body = {"id": 5} if request.get_method() == "GET" else {"token": "ghs_x"}
+            return contextlib.nullcontext(io.BytesIO(json.dumps(body).encode()))
+
+        signed = subprocess.CompletedProcess([], 0, stdout=b"sig")
+        with (
+            mock.patch.object(dependabot_merge.subprocess, "run", return_value=signed),
+            mock.patch.object(dependabot_merge.urllib.request, "urlopen", side_effect=fake_urlopen),
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(dependabot_merge.app_token("owner/repo", "1", "key", permissions), "ghs_x")
+        self.assertEqual(requests[1].full_url, "https://api.github.com/app/installations/5/access_tokens")
+        return json.loads(requests[1].data)
+
+    def test_only_the_given_permissions_are_asked_for(self):
+        body = self.request_body({"contents": "write", "metadata": "read"})
+        self.assertEqual(body, {"repositories": ["repo"], "permissions": {"contents": "write", "metadata": "read"}})
+
+    def test_empty_permissions_are_refused(self):
+        with self.assertRaises(RuntimeError):
+            dependabot_merge.app_token("owner/repo", "1", "key", {})
+
+    def test_every_permission_set_is_within_what_the_app_has(self):
+        # App が持たない権限を頼むと、トークンを作れない。settings.json の app と比べる。
+        import security_release
+        import version_sync
+
+        settings = Path(__file__).resolve().parents[1] / "repo-settings" / "settings.json"
+        granted = json.loads(settings.read_text())["app"]["permissions"]
+        levels = {"read": 1, "write": 2}
+        for permissions in (
+            dependabot_merge.MERGE_PERMISSIONS,
+            version_sync.PUSH_PERMISSIONS,
+            security_release.OPEN_PERMISSIONS,
+        ):
+            for name, level in permissions.items():
+                self.assertIn(name, granted)
+                self.assertLessEqual(levels[level], levels[granted[name]], name)
 
 
 if __name__ == "__main__":

@@ -62,6 +62,9 @@ NOTICE = (
 )
 NOTICE_AUTHOR = "github-actions[bot]"
 
+# push の job で App のトークンに付ける権限。PR には触らず、ブランチにコミットを足すだけ。
+PUSH_PERMISSIONS = {"contents": "write", "metadata": "read"}
+
 
 class SyncError(Exception):
     pass
@@ -202,7 +205,8 @@ def push(repo: str, payload: dict) -> None:
         raise SyncError(f"#{number} は、計算したときの状態から変わっています")
     branch = json.loads(gh("api", f"repos/{repo}/pulls/{number}"))["head"]["ref"]
 
-    token = app_token(repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"])
+    # トークンで行うのは、blob、tree、コミットを作り、ブランチを進めることだけ。どれも contents の権限で足りる。
+    token = app_token(repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"], PUSH_PERMISSIONS)
     commit = create_commit(repo, token, head, files, COMMIT_MESSAGE)
     # force を付けない。ブランチが進んでいたら失敗する。
     app_api(repo, token, f"git/refs/heads/{branch}", {"sha": commit, "force": False}, method="PATCH")
@@ -237,17 +241,34 @@ def create_commit(repo: str, token: str, parent: str, files: dict[str, str], mes
     return app_api(repo, token, "git/commits", {"message": message, "tree": new_tree, "parents": [parent]})["sha"]
 
 
+def already_reported(comments: list[dict], body: str) -> bool:
+    """同じ文面の失敗の知らせを、この仕組みが既にコメントしたかどうか。
+
+    comments は issues/<番号>/comments の応答を、ページをたどって全部集めたもの。
+    最後のコメントだけを見ると、間にほかのコメント（振り分けの知らせなど）が入ったときに、同じ知らせを重ねてしまう。
+    理由が変わったときは文面が変わるので、もう一度知らせる。
+    """
+
+    def text(value: str | None) -> str:
+        # GitHub が改行を CRLF で返しても、同じ文面とみなす。
+        return (value or "").replace("\r\n", "\n").strip()
+
+    return any(
+        (comment["user"] or {}).get("login") == NOTICE_AUTHOR and text(comment["body"]) == text(body)
+        for comment in comments
+    )
+
+
 def report_failure(repo: str, number: str, error: Exception) -> None:
     """失敗を PR に残す。人が何を直せばよいかを書く。"""
     body = (
-        "バージョンの同期に失敗しました。この PR は、Dependabot 用の Dockerfile（`dependabot/Dockerfile`）と管理場所が食い違ったままです。\n\n"
+        f"{FAIL_MARKER}。この PR は、Dependabot 用の Dockerfile（`dependabot/Dockerfile`）と管理場所が食い違ったままです。\n\n"
         f"- 理由: {error}\n"
         "- 直し方: この PR のブランチで `uv run just sync` を動かし、結果をコミットしてください。"
         "スクリプトがバージョンの記述を見つけられない場合は、理由に出ているファイルを確かめてください"
     )
     try:
-        last = gh("api", f"repos/{repo}/issues/{number}/comments", "--jq", "(.[-1].body // \"\")")
-        if last.startswith(FAIL_MARKER):
+        if already_reported(api_list(f"repos/{repo}/issues/{number}/comments?per_page=100"), body):
             print(f"#{number}: 同じ失敗の知らせが既にあるので、重ねてコメントしません")
             return
         gh("pr", "comment", number, "--repo", repo, "--body", body)

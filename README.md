@@ -52,7 +52,7 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）は、バージョン�
 | 範囲を超える更新、major | manifest も変わる | 人が判断する。コード所有者の承認が要る |
 | Python と Node のランタイム、Terraform 本体のバージョン | 管理場所（`.python-version`、`.node-version`、`infra/versions.tf`）と、Dependabot 用の Dockerfile | 人が判断する。コード所有者の承認が要る。Python は patch だけ、Node は同じ major の中だけ、Terraform は全部の PR が出る |
 | Python と Node の、セキュリティアップデート | 管理場所と、Dependabot 用の Dockerfile | cooldown なしで workflow が PR を出す。人が判断する。コード所有者の承認が要る |
-| 固定したバージョン（Actions の `uses:`、`==` で書いた依存） | バージョンを書いたファイル | 人が判断する。コード所有者の承認が要る |
+| 固定したバージョン（Actions の `uses:`、`==` で書いた依存。ビルドバックエンドの hatchling を含む） | バージョンを書いたファイル | 人が判断する。コード所有者の承認が要る |
 | セキュリティアップデート | 通常の更新と同じ | cooldown なしで、依存ごとに出る。振り分けは、通常の更新と同じ。patch でロックファイルだけなら、CI が通れば自動でマージする |
 | CI が落ちた patch | ロックファイルだけ | 承認せず、人が判断する。コード所有者の承認が要る |
 
@@ -167,12 +167,14 @@ PR にまとめるのはバージョンが連動するライブラリ群だけ�
 - 人に回すと決めた PR がマージキューに入っていたら、キューから外します
 - base が既定のブランチでない PR は、人に回します
 - auto-merge の予約だけが残った状態で head が変わったら、予約を外し、承認からやり直します
+- 1 本の PR の処理で失敗しても、残りの PR は続けます。失敗した PR は最後にまとめてログに出し、job を失敗にします。承認とマージキューへの投入の job は、振り分けの job が失敗しても動きます。対象の PR を自分で判定し直すためです
 - キューの CI で実際に外れた場合と、キューから外す操作は、単体テストで確かめただけです。実物では、まだ起きていません
 
 承認とマージキューへの投入は、専用の GitHub App が行います。
 
 - `GITHUB_TOKEN` でキューに入れると、merge_group の CI が起動せず、キューが止まります。App のトークンで入れると起動します
 - App の鍵は environment `automerge` の secret に置きます。この environment は main だけが使えるので、ほかのブランチの workflow からは鍵を読めません
+- App のトークンには、その job が使う権限だけを付けます（[GitHub の設定](docs/github-settings.md)の「鍵を使う workflow と job」）
 - 「GitHub Actions による PR の承認」は無効にします。人が自分のブランチに workflow を足しても、自分の PR は承認できません
 
 ### レビューの依頼
@@ -280,6 +282,9 @@ Python と Node のランタイム、Terraform 本体のバージョンは、そ
 - CI: 「CI」の表のとおりです
 - 本番のイメージ: `api/Dockerfile` はマルチステージビルドです。Node のステージで `web/` のフロントエンドをビルドし、その結果を Python の最終ステージに入れます。イメージのタグとバージョンは、ビルド引数（`PYTHON_TAG`、`NODE_TAG`、`UV_VERSION`）で受け取ります。`api/build.sh` が、管理場所と `policy.json` のイメージの種類から渡します。引数を付け忘れると、`FROM` が成り立たずに失敗します。Node のバージョンは、この本番のビルドで実際に使います。Dependabot に新しいバージョンを見つけさせるためだけのものではありません
 
+本番のイメージは、root でないユーザー（UID 10001）で動きます。
+`/app` の中身は root の所有のままで、アプリからは読めますが、書き換えられません。
+
 uv はバージョンを 1 つに固定するファイルを持ちません。ライブラリと同じ扱いです。
 
 - 直下の `pyproject.toml` の開発用の依存に、範囲（`uv>=0.13,<0.14`）で書きます。バージョンは `uv.lock` が決めます
@@ -333,7 +338,7 @@ Dependabot 用の Dockerfile の `FROM` の間には、行を挟んでいます�
 - 計算は鍵を持たない job で行います。PR の head を取り出し、バージョンを写します
 - push は鍵を持つ job で行います。渡されたファイルを App のトークンでコミットするだけで、PR の中身は取り出しません。足せるファイルは、管理場所の 3 つ（`.python-version`、`.node-version`、`infra/versions.tf`）に限っています
 - 対象は、Dependabot が push した、Dependabot 用の Dockerfile だけを変える PR です
-- バージョンの記述が見つからない、2 か所ある、という場合は、何もせずに失敗します。失敗の理由と直し方を、PR にコメントで残します。PR の CI も、Dependabot 用の Dockerfile と管理場所の食い違いで落ちたままになります
+- バージョンの記述が見つからない、2 か所ある、という場合は、何もせずに失敗します。失敗の理由と直し方を、PR にコメントで残します。同じ文面のコメントが既にあれば、重ねてコメントしません。PR の CI も、Dependabot 用の Dockerfile と管理場所の食い違いで落ちたままになります
 
 Renovate は、`.python-version` や `.node-version` を直接書き換えられます。このリポジトリは Dependabot を使うと決めているので、Dependabot 用の Dockerfile と同期の仕掛けで補っています。
 
@@ -384,6 +389,13 @@ workflow のロックファイルは新しい機能で、書式と `gh actions-l
 
 cooldown は悪意のあるバージョンが発覚するまでの時間を取るものです。防ぐものではありません。
 確かめ方と実例は [docs/app-request.md](docs/app-request.md) の「cooldown の効く範囲」にあります。
+
+人がロックファイルを作り直すときにも、npm では同じ日数の制限をかけています。
+`uv run just lock-web` が、npm の `min-release-age=7` を付けて解き直します。
+CI と本番のイメージの `npm ci` は、ロックファイルのとおりに入れるだけで、この設定の影響を受けません（手元で確かめました）。
+この設定を `web/.npmrc` には書いていません。Dependabot も `.npmrc` を読むため、セキュリティアップデートで公開直後の修正を選べなくなるからです。
+
+uv の同じ働きの設定（`exclude-newer`）は入れていません。設定はロックファイルに書き込まれ、Dependabot も従います。そのため、公開から 7 日たっていない修正のセキュリティアップデートが失敗します（dependabot-core の #16984）。
 
 ### セキュリティアップデートへの追随
 
@@ -443,8 +455,8 @@ PR が出ると、`.python-version` などのバージョンを書き換える�
 
 | 残すもの | 形 | 中身 | 証明 |
 |---|---|---|---|
-| イメージの SBOM | `sbom.spdx.json`（SPDX） | 最終のイメージに残るもの。OS のパッケージ（`openssl` など）と Python のライブラリ。BuildKit がスキャンする | 署名付き（`attest-sbom`。イメージのダイジェストに結び付く） |
-| フロントエンドの本番の依存の SBOM | `web.sbom.spdx.json`（SPDX） | `web/package.json` の `dependencies`（`date-fns`、`zod`）。`web/package-lock.json` から `npm sbom --omit dev` で作る。開発用の依存は入れない | 署名は無い。同じリリースのコミットの `package-lock.json` から作り、Release に添付して結び付ける |
+| イメージの SBOM | `sbom.spdx.json`（SPDX） | 最終のイメージに残るもの。OS のパッケージ（`openssl` など）と Python のライブラリ。BuildKit がスキャンする | 署名付き（`actions/attest` に SBOM を渡す。イメージのダイジェストに結び付く） |
+| フロントエンドの本番の依存の SBOM | `web.sbom.spdx.json`（SPDX） | `web/package.json` の `dependencies`（`date-fns`、`zod`）。`web/package-lock.json` から `npm sbom --package-lock-only --omit dev` で作る。依存を入れずにロックファイルだけを読むので、パッケージの install script は動かない。開発用の依存は入れない | 署名は無い。同じリリースのコミットの `package-lock.json` から作り、Release に添付して結び付ける |
 | 来歴 | 署名付きの証明（`attest-build-provenance`） | 使ったベースイメージ（`python`、`node`、`astral/uv`）が、ダイジェスト付きで載る | 署名付き |
 
 載せるものと、載せないものの線は、次のとおりです。

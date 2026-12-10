@@ -1,4 +1,8 @@
+import contextlib
+import io
+import json
 import unittest
+from unittest import mock
 
 import version_sync
 import versions
@@ -100,6 +104,56 @@ class PayloadTest(unittest.TestCase):
             with self.assertRaises(version_sync.SyncError):
                 version_sync.validate_paths([".python-version", path])
 
+
+
+FAILURE = (
+    f"{version_sync.FAIL_MARKER}。この PR は、Dependabot 用の Dockerfile（`dependabot/Dockerfile`）と管理場所が食い違ったままです。\n\n"
+    "- 理由: x"
+)
+
+
+class FailureReportTest(unittest.TestCase):
+    def test_same_report_after_other_comments_is_not_repeated(self):
+        # 以前は最後のコメントだけを見ていたので、振り分けの知らせが後に入ると、同じ知らせを重ねていた。
+        comments = [comment("github-actions[bot]", FAILURE), TRIAGE]
+        self.assertTrue(version_sync.already_reported(comments, FAILURE))
+
+    def test_line_endings_from_github_do_not_matter(self):
+        comments = [comment("github-actions[bot]", FAILURE.replace("\n", "\r\n") + "\r\n")]
+        self.assertTrue(version_sync.already_reported(comments, FAILURE))
+
+    def test_new_reason_is_reported(self):
+        comments = [comment("github-actions[bot]", FAILURE)]
+        self.assertFalse(version_sync.already_reported(comments, FAILURE.replace("理由: x", "理由: y")))
+
+    def test_same_text_from_someone_else_does_not_count(self):
+        self.assertFalse(version_sync.already_reported([comment("mallory", FAILURE, "User")], FAILURE))
+        self.assertFalse(version_sync.already_reported([], FAILURE))
+
+    def test_report_reads_every_page_and_posts_once(self):
+        posted = []
+
+        def run(existing: list[dict]) -> list[tuple]:
+            calls = []
+
+            def fake_gh(*args, token=None):
+                calls.append(args)
+                if args[:2] == ("api", "--paginate"):
+                    return "\n".join(json.dumps(c) for c in existing)
+                posted.append(args[args.index("--body") + 1])
+                return ""
+
+            with mock.patch.object(version_sync, "gh", side_effect=fake_gh), contextlib.redirect_stdout(io.StringIO()):
+                version_sync.report_failure("owner/repo", "5", Exception("x"))
+            return calls
+
+        first = run([TRIAGE])
+        self.assertEqual(first[0][:3], ("api", "--paginate", "repos/owner/repo/issues/5/comments?per_page=100"))
+        self.assertEqual(len(posted), 1)
+        # 知らせのあとに、ほかのコメントが入っても、同じ知らせは重ねない。
+        again = run([TRIAGE, comment("github-actions[bot]", posted[0]), TRIAGE])
+        self.assertEqual(len(again), 1)
+        self.assertEqual(len(posted), 1)
 
 if __name__ == "__main__":
     unittest.main()

@@ -286,6 +286,7 @@ plan は、App の権限とインストールの権限を別々に比べます�
 - workflow のファイルは、`workflows` の権限が無いので、App では変えられません
 - 鍵は environment `automerge` に置き、main の workflow だけが読めます。人が main の workflow を変えるには、コード所有者のレビューが要ります
 - App のトークンは、作るたびに、このリポジトリだけに絞ります（`.github/scripts/dependabot_merge.py` の `app_token`）
+- トークンに付ける権限も、job ごとに、使う分だけに絞ります（「鍵を使う workflow と job」の表）
 
 App は ruleset `owners` で免除されています。
 そのため、鍵を使える人は、コード所有者のレビューなしで PR をキューに入れられます。
@@ -309,11 +310,17 @@ App の ID とインストールの ID は秘密ではありませんが、リ�
 
 3 つの job が鍵を使います。どれも `environment: automerge` を指定し、main の workflow として動きます。
 
-| workflow | job | App のトークンでする操作 |
-|---|---|---|
-| `.github/workflows/dependabot-merge.yml` | `merge` | 振り分けを通った PR を承認し、ラベル `automerge` を付け、マージキューに入れる |
-| `.github/workflows/version-sync.yml` | `push` | Dependabot の PR のブランチに、バージョンを写したファイルのコミットを足す |
-| `.github/workflows/security-release.yml` | `open` | Python と Node のセキュリティアップデートのブランチを作り、PR を出し、ラベルを付ける |
+| workflow | job | App のトークンでする操作 | トークンに付ける権限 |
+|---|---|---|---|
+| `.github/workflows/dependabot-merge.yml` | `merge` | 振り分けを通った PR を承認し、ラベル `automerge` を付け、マージキューに入れる | `contents: write`、`pull_requests: write`、`metadata: read` |
+| `.github/workflows/version-sync.yml` | `push` | Dependabot の PR のブランチに、バージョンを写したファイルのコミットを足す | `contents: write`、`metadata: read` |
+| `.github/workflows/security-release.yml` | `open` | Python と Node のセキュリティアップデートのブランチを作り、PR を出し、ラベルを付ける | `contents: write`、`pull_requests: write`、`metadata: read` |
+
+トークンに付ける権限は、スクリプトに書いてあります（`dependabot_merge.py` の `MERGE_PERMISSIONS`、`version_sync.py` の `PUSH_PERMISSIONS`、`security_release.py` の `OPEN_PERMISSIONS`）。
+トークンを作るときに、この権限をインストールのトークンの API（`access_tokens`）に渡します。
+App が持たない権限は頼めません。単体テストで、どの組も `app.permissions` の範囲に収まることを確かめています。
+`merge` に `contents: write` を付けるのは、マージキューに入れる操作が、マージする権限を求めると見込んでいるためです。権限を外して試してはいません。
+`version-sync` の `push` は PR に触らないので、`pull_requests` を付けません。
 
 どの job も、PR の中身を checkout しません。main のファイルと、同じ workflow で先に動く、鍵を持たない job が渡した値だけを使います。
 

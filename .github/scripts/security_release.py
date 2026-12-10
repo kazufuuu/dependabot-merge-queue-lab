@@ -34,6 +34,10 @@ import versions
 from dependabot_merge import app_token, gh
 from version_sync import SyncError, app_api, create_commit, decode, encode, write_output
 
+# open の job で App のトークンに付ける権限。ブランチとコミットを作るのに contents、
+# PR を作り、ラベルを付けるのに pull_requests を使う。
+OPEN_PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
+
 NODE_INDEX = "https://nodejs.org/dist/index.json"
 OSV_QUERY = "https://api.osv.dev/v1/query"
 CPYTHON = "python/cpython"
@@ -294,7 +298,7 @@ def open_pull_requests(repo: str, root: Path, targets: list[dict]) -> None:
     if not changes or len({name for name, _, _ in changes}) != len(changes):
         raise SyncError("渡されたバージョンの組が正しくありません")
     base = gh("api", f"repos/{repo}/git/ref/heads/main", "--jq", ".object.sha").strip()
-    token = app_token(repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"])
+    token = app_token(repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"], OPEN_PERMISSIONS)
     for name, version, reasons in changes:
         files = changed_files(root, name, version)
         title = f"deps: bump {name} from {current[name]} to {show(version)}（セキュリティアップデート）"

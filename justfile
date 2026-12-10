@@ -86,9 +86,11 @@ lock-python:
     uv lock --directory api
 
 # web/package.json の範囲を書き換えたあとに動かす。web/package-lock.json を作り直す
+# 新しく選ぶバージョンは、公開から 7 日たったものに限る（Dependabot の cooldown と同じ日数）。
+# .npmrc には書かない。書くと、Dependabot のセキュリティアップデートが、公開直後の修正を入れられなくなる。
 [working-directory('web')]
 lock-web:
-    npm install --package-lock-only
+    npm install --package-lock-only --min-release-age=7
 
 # infra/versions.tf の required_providers を書き換えたあとに動かす。infra/.terraform.lock.hcl を作り直す
 [working-directory('infra')]

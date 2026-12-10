@@ -117,6 +117,15 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 
 Python の minor や major、Node の major を上げる手順は、「Python と Node の大きい更新」の節にあります。
 
+`uv run just lock-web` は、公開から 7 日たったバージョンだけを新しく選びます（npm の `min-release-age`）。
+ロックファイルにあるバージョンは、7 日たっていなくても、そのまま残ります。
+package.json の範囲に入るバージョンがすべて公開から 7 日未満のときは、「No versions available」で止まります。
+急ぎの修正を入れるときは、`web/` で `npm install --package-lock-only --min-release-age=0` を動かします。
+`uv run just lock-python` には、同じ制限がありません（README の「cooldown」の節）。
+
+hatchling は、`api/` と `packages/*/` の `pyproject.toml` で `==` を使って固定しています。`[build-system]` の `requires` に書きます。
+上げるときは、3 つのファイルを同じバージョンにそろえます。ロックファイルは変わりません。
+
 レシピを動かし忘れた PR は、CI で止まります。
 
 | 忘れたこと | 起きること | 直し方 |
@@ -286,6 +295,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 ### 調べ方
 
 最初に、`dependabot-merge` の workflow の実行ログを見ます。PR ごとに、判定と理由が 1 行ずつ出ます。
+処理に失敗した PR は、ログの最後にまとめて出ます。1 本が失敗しても、残りの PR の処理は続きます。
 PR に人が回った理由は、その PR のコメントにも書いてあります。
 
 次の表は検証で実際に当たった詰まり方です。

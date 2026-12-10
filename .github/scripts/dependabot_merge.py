@@ -423,31 +423,50 @@ def fetch_nodes(repo: str) -> list[dict]:
         after = page["pageInfo"]["endCursor"]
 
 
-def fetch_pull_requests(repo: str, policy: Policy) -> list[dict]:
+def fetch_pull_requests(repo: str, policy: Policy, errors: list[tuple[int, Exception]] | None = None) -> list[dict]:
+    """開いている Dependabot の PR を、判定に使う形で返す。
+
+    errors を渡すと、1 本の PR を読むのに失敗しても止めず、(番号, 例外) を errors に足して残りを続ける。
+    渡さなければ、その場で例外を上げる。
+    """
     pulls = []
     for node in fetch_nodes(repo):
-        author = node["author"]
-        if not author or author["__typename"] != "Bot" or author["login"] != DEPENDABOT_AUTHOR:
+        try:
+            pull = read_pull_request(node, repo, policy)
+        except Exception as error:
+            if errors is None:
+                raise
+            errors.append((node.get("number", 0), error))
+            print(f"::error::#{node.get('number', 0)}: PR を読めませんでした: {error}")
             continue
-        if node["isCrossRepository"]:
-            continue  # フォークからの PR は、本体のブランチを指さないので対象にしない
-        branch = node["headRefName"]
-        pushers = {}
-        for commit in node["commits"]["nodes"][-2:]:
-            oid = commit["commit"]["oid"]
-            # この PR 自身のブランチで、この head を起こした CI の実行だけを見る。
-            # 別の PR の同じ SHA の実行（actor が Dependabot でも）を、取り違えない。
-            # ブランチ名は --jq の式に埋めず、Python の中で比べる。名前に " や \ があっても式が変わらない。
-            runs = json.loads(gh(
-                "api", f"repos/{repo}/actions/workflows/{policy.ci_workflow}/runs?event=pull_request&head_sha={oid}",
-            ))  # fmt: skip
-            pushers[oid] = [
-                run["actor"]["login"]
-                for run in runs["workflow_runs"]
-                if run["head_branch"] == branch and (run.get("head_repository") or {}).get("full_name") == repo
-            ]
-        pulls.append(normalize(node, policy, pushers))
+        if pull is not None:
+            pulls.append(pull)
     return pulls
+
+
+def read_pull_request(node: dict, repo: str, policy: Policy) -> dict | None:
+    """1 本の PR を、判定に使う形にする。Dependabot の PR でなければ None。"""
+    author = node["author"]
+    if not author or author["__typename"] != "Bot" or author["login"] != DEPENDABOT_AUTHOR:
+        return None
+    if node["isCrossRepository"]:
+        return None  # フォークからの PR は、本体のブランチを指さないので対象にしない
+    branch = node["headRefName"]
+    pushers = {}
+    for commit in node["commits"]["nodes"][-2:]:
+        oid = commit["commit"]["oid"]
+        # この PR 自身のブランチで、この head を起こした CI の実行だけを見る。
+        # 別の PR の同じ SHA の実行（actor が Dependabot でも）を、取り違えない。
+        # ブランチ名は --jq の式に埋めず、Python の中で比べる。名前に " や \ があっても式が変わらない。
+        runs = json.loads(gh(
+            "api", f"repos/{repo}/actions/workflows/{policy.ci_workflow}/runs?event=pull_request&head_sha={oid}",
+        ))  # fmt: skip
+        pushers[oid] = [
+            run["actor"]["login"]
+            for run in runs["workflow_runs"]
+            if run["head_branch"] == branch and (run.get("head_repository") or {}).get("full_name") == repo
+        ]
+    return normalize(node, policy, pushers)
 
 
 DEQUEUE = """
@@ -506,8 +525,19 @@ def b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def app_token(repo: str, app_id: str, private_key: str) -> str:
-    """GitHub App の、このリポジトリだけに効くトークンを作る。"""
+# App のトークンに付ける権限。使う所ごとに、要る分だけを渡す。App が持つ権限より広くは頼めない。
+# 承認（reviews の POST）、ラベル（gh pr edit）、gh pr merge --auto。マージの予約は、マージする権限として contents が要る。
+MERGE_PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
+
+
+def app_token(repo: str, app_id: str, private_key: str, permissions: dict[str, str]) -> str:
+    """GitHub App の、このリポジトリだけに効くトークンを作る。
+
+    permissions は、トークンに付ける権限（例 {"contents": "write"}）。App が持つ権限のうち、
+    ここに書いたものだけがトークンに付く。書かないと App の権限が全部付くので、必ず渡す。
+    """
+    if not permissions:
+        raise RuntimeError("App のトークンに付ける権限を指定してください")
     now = int(time.time())
     unsigned = ".".join(
         b64url(json.dumps(part, separators=(",", ":")).encode())
@@ -540,7 +570,7 @@ def app_token(repo: str, app_id: str, private_key: str) -> str:
         token = call(
             "POST",
             f"/app/installations/{installation['id']}/access_tokens",
-            {"repositories": [repo.split("/")[1]]},
+            {"repositories": [repo.split("/")[1]], "permissions": permissions},
         )["token"]
     except (urllib.error.URLError, OSError, KeyError) as error:
         raise RuntimeError(f"App のトークンを作れませんでした（鍵や App の状態を確かめてください）: {error}") from error
@@ -552,6 +582,7 @@ def main() -> int:
     """triage はラベルとコメントを付け、merge は承認とキューへの投入を行う。
 
     merge は、鍵を持つ別の job から呼ぶ。対象の PR は、その場で判定し直す。
+    1 本の PR で失敗しても、残りの PR は続ける。失敗は最後にまとめて出し、0 以外で終わる。
     """
     mode = sys.argv[1] if len(sys.argv) > 1 else "dry-run"
     if mode not in ("triage", "merge", "dry-run"):
@@ -560,28 +591,36 @@ def main() -> int:
     repo = os.environ["GITHUB_REPOSITORY"]
     policy = load_policy()
     print(f"policy: dev_minor={policy.dev_minor}")
+    errors: list[tuple[int, Exception]] = []
     token = None
-    failed = False
     to_merge = 0
-    for pr in fetch_pull_requests(repo, policy):
-        plan = plan_for(pr, policy)
-        print(f"#{plan.number}: {plan.summary}" + (" (変更なし)" if plan.is_noop() else ""))
-        to_merge += plan.enqueue
+    for pr in fetch_pull_requests(repo, policy, errors):
+        number = pr.get("number", 0)
         try:
+            plan = plan_for(pr, policy)
+            print(f"#{plan.number}: {plan.summary}" + (" (変更なし)" if plan.is_noop() else ""))
+            to_merge += plan.enqueue
             if mode == "triage" and not plan.is_noop():
                 apply_triage(plan, pr, repo)
             elif mode == "merge" and plan.enqueue:
                 token = token or app_token(
-                    repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"]
+                    repo, os.environ["AUTOMERGE_APP_ID"], os.environ["AUTOMERGE_APP_PRIVATE_KEY"], MERGE_PERMISSIONS
                 )
                 apply_merge(plan, pr, repo, token)
-        except RuntimeError as error:
-            failed = True
-            print(f"::error::#{plan.number}: {error}")
+        # 想定外の例外（応答の形が違うなど）でも、残りの PR を止めない。失敗は最後にまとめて出す。
+        except Exception as error:  # noqa: BLE001
+            errors.append((number, error))
+            print(f"::error::#{number}: {error}")
+    # 失敗した PR があっても、merge の job が動けるように、数は必ず書く。
     if mode == "triage" and "GITHUB_OUTPUT" in os.environ:
         with open(os.environ["GITHUB_OUTPUT"], "a") as output:
             output.write(f"to_merge={to_merge}\n")
-    return 1 if failed else 0
+    if errors:
+        print(f"{len(errors)} 本の PR で失敗しました:")
+        for number, error in errors:
+            print(f"- #{number}: {type(error).__name__}: {error}")
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

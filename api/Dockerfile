@@ -27,8 +27,12 @@ COPY api/src ./src
 RUN uv sync --locked --no-dev
 
 FROM python:${PYTHON_TAG} AS runtime
+# root でないユーザーで動かす。UID は数値で指定し、Kubernetes の runAsNonRoot でも確かめられるようにする。
+# /app の中身は root の所有のままにする。読むだけで書かないので、アプリから書き換えられないほうが安全。
+RUN useradd --system --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 WORKDIR /app
 COPY --from=build /app /app
 COPY --from=ui /web/dist /app/web
 ENV PATH="/app/.venv/bin:$PATH"
+USER 10001
 CMD ["python", "-c", "import api"]
