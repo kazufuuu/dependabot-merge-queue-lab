@@ -556,6 +556,12 @@ Python と Node のランタイムは、2026-12-11 から、通常の更新の P
 minor や major になる修正、manifest が変わる修正、CI が落ちる修正は、人が判断します。
 
 コンテナイメージには、Dependabot のセキュリティアップデートがありません。
+Dependabot のセキュリティアップデートは、GitHub Advisory Database に登録された修正にだけ出ます（前に挙げた条件）。
+このデータベースが扱うエコシステムに、Docker は入っていません（[GitHub Advisory Database](https://docs.github.com/en/code-security/concepts/vulnerability-reporting-and-management/github-advisory-database)）。
+Dependabot が対応するエコシステムの一覧でも、`docker` のセキュリティアップデートは「Not supported」です（[Supported ecosystems and repositories](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories)）。
+ライブラリなら、`open-pull-requests-limit: 0` で通常の更新を止め、セキュリティアップデートだけを受けられます（[Configuring Dependabot security updates](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-security-updates)）。
+コンテナイメージでは、この方法を使えません。通常の更新を止めると、PR が 1 本も出なくなるためです。
+cooldown でも分けられません。cooldown は、バージョンにセキュリティの修正が含まれるかを見分けないためです。
 そこで、`.github/workflows/security-release.yml` が、Python と Node のセキュリティアップデートを探します。予約は 4 時間ごとですが、予約実行は GitHub に間引かれ、実際の間隔は 9〜16 時間でした。
 見つけると、Dependabot 用の Dockerfile と管理場所をそのバージョンにする PR を、App が出します。判定は `.github/scripts/security_release.py` にあります。
 2026-12-09 と 12-10 の予約実行は、PR を出す手前で失敗しました。新しいブランチの有無を調べる API が 404 を返すのを、失敗として扱っていたためです。直しを main に入れたあと、2026-12-11 00:12（JST）に手で動かした実行は、成功しました（[実行 48577304264](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48577304264)）。

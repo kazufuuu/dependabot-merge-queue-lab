@@ -344,6 +344,7 @@ workflow の無効化と再開は、実物で確かめました。
 この検証では、ruleset を一時的に緩めて、人の PR を入れました（[PR #130](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/130)、#133、#136、#137、#138、#139、#141）。
 緩めるのは、ruleset `owners`、`main` の承認の数、`main` の最後の push のあとの承認の 3 つです。マージキューと必須のチェックは、有効のまま残します。
 スクリプトは用意していません。ruleset の変更は、`gh api` で ruleset を読み、値を書き換えて PUT で送ります。
+`rules` は配列ごと置き換わるので、変えない規則と引数も含めて送ります。規則を省くとその規則が消え、引数を省くと HTTP 422 で断られます（[github-settings.md](github-settings.md) の「ruleset」）。
 
 1. PR を出す
 2. ruleset `owners` を無効にする（`enforcement` を `disabled` にする）
