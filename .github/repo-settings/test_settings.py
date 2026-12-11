@@ -187,15 +187,45 @@ class EnvironmentTest(unittest.TestCase):
         ops = settings.diff_environment(REPO, "automerge", {"branches": ["main"]}, ENVIRONMENT, [policy("main")])
         self.assertEqual(ops, [])
 
-    def test_changed_admin_bypass_is_only_reported(self):
-        # can_admins_bypass は PUT の引数として文書に無いので、apply では変えない。
-        want = {"branches": ["main"], "can_admins_bypass": False}
-        self.assertEqual(settings.diff_environment(REPO, "automerge", want, ENVIRONMENT, [policy("main")]), [])
-        [note] = settings.check_admin_bypass("automerge", want, ENVIRONMENT)
-        self.assertIn("Allow administrators to bypass", note)
+    def test_changed_admin_bypass_is_applied_with_the_other_values(self):
+        # can_admins_bypass だけを変えるときも、PUT の本文に今の値（待ち時間、レビュアー、ブランチの制限）を入れる。
+        have = {
+            **ENVIRONMENT,
+            "protection_rules": [
+                {"type": "wait_timer", "wait_timer": 5},
+                {"type": "required_reviewers", "reviewers": [{"type": "User", "reviewer": {"id": 3, "login": "a"}}]},
+            ],
+        }
+        want = {"branches": [], "wait_timer": 5, "reviewers": [{"type": "User", "id": 3}], "can_admins_bypass": False}
+        [op] = settings.diff_environment(REPO, "automerge", want, have, [])
+        self.assertEqual((op.method, op.path), ("PUT", "repos/o/r/environments/automerge"))
+        self.assertIn("can_admins_bypass", op.summary)
+        self.assertEqual(
+            op.body,
+            {
+                "wait_timer": 5,
+                "reviewers": [{"type": "User", "id": 3}],
+                "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+                "can_admins_bypass": False,
+            },
+        )
 
-    def test_same_admin_bypass_has_no_notes(self):
-        self.assertEqual(settings.check_admin_bypass("automerge", {"can_admins_bypass": True}, ENVIRONMENT), [])
+    def test_same_admin_bypass_has_no_ops(self):
+        want = {"branches": ["main"], "can_admins_bypass": True}
+        self.assertEqual(settings.diff_environment(REPO, "automerge", want, ENVIRONMENT, [policy("main")]), [])
+
+    def test_admin_bypass_is_not_sent_unless_declared(self):
+        # 宣言に無ければ、比べず、本文にも入れない。PUT が今の値を残す。
+        have = {**ENVIRONMENT, "can_admins_bypass": False}
+        want = {"branches": ["main"]}
+        self.assertEqual(settings.diff_environment(REPO, "automerge", want, have, [policy("main")]), [])
+        [op, _] = settings.diff_environment(REPO, "automerge", {"branches": ["main"]}, None, [])
+        self.assertNotIn("can_admins_bypass", op.body)
+
+    def test_new_environment_gets_declared_admin_bypass(self):
+        want = {"branches": ["main"], "can_admins_bypass": False}
+        [op, _] = settings.diff_environment(REPO, "automerge", want, None, [])
+        self.assertIs(op.body["can_admins_bypass"], False)
 
     def test_wait_timer_and_reviewers_are_read_from_protection_rules(self):
         have = {
@@ -376,6 +406,23 @@ class PlanTest(unittest.TestCase):
         self.overrides["repos/o/r/automated-security-fixes"] = settings.GhError("p", "gh: Not Found (HTTP 404)")
         result = self.plan()
         self.assertIn("PUT", [op.method for op in result.ops if "セキュリティアップデート" in op.summary])
+
+    def immutable_ops(self, have) -> list:
+        self.overrides["repos/o/r/immutable-releases"] = have
+        security = {**PLAN_SETTINGS["security"], "immutable_releases": True}
+        return [op for op in self.plan(security=security).ops if "immutable" in op.summary]
+
+    def test_immutable_releases_are_enabled_with_put(self):
+        [op] = self.immutable_ops({"enabled": False, "enforced_by_owner": False})
+        self.assertEqual((op.method, op.path, op.body), ("PUT", "repos/o/r/immutable-releases", None))
+
+    def test_immutable_releases_404_is_read_as_disabled(self):
+        # 文書には、無効のときに 404 を返すことがあるとある。
+        [op] = self.immutable_ops(settings.GhError("p", "gh: Not Found (HTTP 404)"))
+        self.assertEqual(op.method, "PUT")
+
+    def test_enabled_immutable_releases_have_no_ops(self):
+        self.assertEqual(self.immutable_ops({"enabled": True, "enforced_by_owner": False}), [])
 
     def test_existing_environment_is_compared(self):
         self.overrides.update(
