@@ -588,6 +588,11 @@ Release の添付（SBOM）は、公開のリポジトリでは誰でもダウ�
 そのあと、2026-12-11 に、3 つの点を変えました。フロントエンドの SBOM を、依存を入れずにロックファイルだけから作ります（`npm sbom --package-lock-only`）。イメージの SBOM の証明は、`attest-sbom` から `actions/attest` に替えました。証明の検証では、署名した workflow を指定します。
 変えたあとの形は、次のリリースのタグを打つまで動かないので、実物では確かめていません。この節の実物の記録は、どれも `v0.0.2` のものです。
 
+immutable releases（公開した Release の添付とタグを変えられなくする GitHub の機能）にも合わせました。
+Release を下書きで作り、SBOM を添付してから公開します。同じタグの Release が公開済みなら、イメージを push する前に止めます。
+immutable releases が有効なら、公開のあとに `gh release verify` で Release の attestation を確かめます。無効なら、この確認は飛ばします。
+この形も、実物ではまだ確かめていません。手順とやり直しのときの動きは、[マニュアル](docs/manual.md)の「リリースの手順」にあります。
+
 #### SBOM の形式
 
 2 つの SBOM はどちらも SPDX の JSON です。実物のファイル（`v0.0.2` の Release の添付）の `spdxVersion` は `SPDX-2.3`、`dataLicense` は `CC0-1.0` です。ファイルの名前、形式、作るツールは、次のとおりです。

@@ -58,6 +58,26 @@ jobs:
             exit 1
           fi
 
+      # 同じタグの Release が公開済みなら、イメージを push する前に止める。
+      # immutable releases が有効だと、公開した Release の添付は足すことも替えることもできない。
+      # 無効のときも、公開済みの添付は上書きしない。ビルドし直すと、イメージと添付の SBOM が食い違うため。
+      # 飛ばさずに止めるのは、ghcr のタグ（$VERSION、latest）を、新しいビルドで動かさないため。
+      # 下書きが残っているだけなら、続きから進む（最後の step で添付を足し、公開する）。
+      - name: 同じタグの Release が公開済みでないことを確かめる
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          state="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.VERSION) | if .draft then "draft" else "published" end')"
+          if printf '%s\n' "$state" | /usr/bin/grep -qx published; then
+            echo "::error::Release $VERSION は公開済みです。添付は変えずに止めます。直すときは、新しいバージョンのタグを打ちます。"
+            exit 1
+          fi
+          if printf '%s\n' "$state" | /usr/bin/grep -qx draft; then
+            echo "Release $VERSION の下書きがあります。続きから進みます。"
+          fi
+
       - name: バージョンを管理場所から読む
         id: versions
         run: python3 .github/scripts/versions.py show >> "$GITHUB_OUTPUT"
@@ -145,15 +165,55 @@ jobs:
 
       # 人が画面からダウンロードできるように、Release に 2 つの SBOM を添付する。
       # sbom.spdx.json はイメージの中身（OS と Python）、web.sbom.spdx.json はフロントエンドの本番の依存。
-      - name: Release を作り、SBOM を添付する
+      # immutable releases に合わせて、下書きで作る → 添付を足す → 公開する、の順に分ける。
+      # 公開したあとは、添付もタグも変えられない。添付は、公開の前にすべて揃える。
+      # 途中で失敗して下書きが残ったときは、やり直しで同じ下書きを使う。--clobber は下書きの添付だけを替える。
+      # 公開済みのときは、ここでも止める（最初の確認のあとに、人が公開した場合のため）。
+      # immutable releases が無効のリポジトリでも、同じ手順で動く。
+      - name: Release を下書きで作り、SBOM を添付して公開する
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          if gh release view "$VERSION" >/dev/null 2>&1; then
-            gh release upload "$VERSION" sbom.spdx.json web.sbom.spdx.json --clobber
-          else
-            gh release create "$VERSION" --title "$VERSION" --generate-notes sbom.spdx.json web.sbom.spdx.json
+          state="$(gh api --paginate "repos/$GH_REPO/releases?per_page=100" \
+            --jq '.[] | select(.tag_name == env.VERSION) | if .draft then "draft" else "published" end')"
+          if printf '%s\n' "$state" | /usr/bin/grep -qx published; then
+            echo "::error::Release $VERSION は公開済みです。添付は変えずに止めます。"
+            exit 1
           fi
+          if ! printf '%s\n' "$state" | /usr/bin/grep -qx draft; then
+            # タグは push 済み。--verify-tag で、タグが無いときに新しく作らせない。
+            gh release create "$VERSION" --draft --verify-tag --title "$VERSION" --generate-notes
+          fi
+          gh release upload "$VERSION" sbom.spdx.json web.sbom.spdx.json --clobber
+          gh release edit "$VERSION" --draft=false
+
+      # immutable releases が有効なら、公開のときに GitHub が release attestation を作る。
+      # 記録されるのは、タグ、コミット、添付のダイジェスト。それを gh release verify で確かめる。
+      # 無効のときは attestation が作られないので、Release の immutable の値を見て、検証を飛ばす。
+      # attestation が読めるようになるまで間がありうるので、何度か試す。
+      - name: Release の attestation を検証する（immutable releases が有効なときだけ）
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          immutable="$(gh release view "$VERSION" --json isImmutable --jq .isImmutable)"
+          if [[ "$immutable" != "true" ]]; then
+            echo "Release $VERSION は immutable ではありません。attestation の検証を飛ばします。"
+            exit 0
+          fi
+          for i in 1 2 3 4 5; do
+            if gh release verify "$VERSION"; then
+              break
+            fi
+            if [[ $i -eq 5 ]]; then
+              echo "::error::Release $VERSION の attestation を検証できませんでした。"
+              exit 1
+            fi
+            sleep 10
+          done
+          gh release verify-asset "$VERSION" sbom.spdx.json
+          gh release verify-asset "$VERSION" web.sbom.spdx.json
 
       # 実行の要約に、イメージのダイジェスト、使ったベースイメージのダイジェスト、パッケージ数を出す。
       - name: 実行の要約を書く

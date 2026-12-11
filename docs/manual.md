@@ -373,7 +373,20 @@ workflow の無効化と再開は、実物で確かめました。
 1. リリースするコミットが main に入っていることを確かめる。main に入っていないコミットのタグでは、release の workflow が途中で止まり、何も出ない
 2. そのコミットに、バージョンのタグ（`v1.2.3` の形）を打ち、push する。`git tag v1.2.3 <コミット> && git push origin v1.2.3`
 3. タグを打てるのは、tags の ruleset で許された人（リポジトリの管理者の役）だけ
-4. release の workflow が動き、イメージを ghcr に push する。続けて、SBOM 2 つを GitHub の Release に添付し、署名付きの証明を作る。実行の要約に、イメージのダイジェスト、使ったベースイメージのダイジェスト、パッケージ数が出る
+4. release の workflow が動き、イメージを ghcr に push する。続けて、署名付きの証明を作り、その場で検証する
+5. Release を下書きで作り、SBOM 2 つを添付してから公開する。実行の要約に、イメージのダイジェスト、使ったベースイメージのダイジェスト、パッケージ数が出る
+6. immutable releases が有効なら、公開のあとに `gh release verify` で Release の attestation を確かめる。無効なら、この確認は飛ばす
+
+Release を下書きから公開する形にしたのは、immutable releases に合わせるためです。
+有効にすると、公開した Release の添付とタグは変えられません。そのため、添付は公開の前にすべて揃えます。
+GitHub の文書も、下書きで作り、添付を足し、公開する順を勧めています（[Immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)）。
+immutable releases が無効でも、同じ手順で動きます。この形は、実物ではまだ確かめていません。
+
+同じタグで workflow を動かし直したときの動きは、次のとおりです。
+
+- 下書きが残っていれば、その下書きに添付を足し直して公開します。途中で失敗したときは、そのまま動かし直せます。
+- 公開済みなら、イメージを push する前に止めます。添付も ghcr のタグも変えません。
+- 公開済みのリリースを直すときは、新しいバージョンのタグを打ちます。immutable releases が有効だと、Release を消しても同じタグの名前は使えません。
 
 #### 脆弱性が見つかったときの調べ方
 
