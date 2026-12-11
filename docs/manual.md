@@ -380,13 +380,17 @@ workflow の無効化と再開は、実物で確かめました。
 Release を下書きから公開する形にしたのは、immutable releases に合わせるためです。
 有効にすると、公開した Release の添付とタグは変えられません。そのため、添付は公開の前にすべて揃えます。
 GitHub の文書も、下書きで作り、添付を足し、公開する順を勧めています（[Immutable releases](https://docs.github.com/en/code-security/supply-chain-security/understanding-your-software-supply-chain/immutable-releases)）。
-immutable releases が無効でも、同じ手順で動きます。この形は、実物ではまだ確かめていません。
+immutable releases が無効でも、同じ手順で動く作りです。無効のときの動きは、実物では確かめていません。
+この形は、試しのタグ `v0.0.3` で実物を通しました（2026-12-11、immutable releases は有効）。
+下書きで作り、添付を足して公開し、`gh release verify` まで通りました。
 
 同じタグで workflow を動かし直したときの動きは、次のとおりです。
 
 - 下書きが残っていれば、その下書きに添付を足し直して公開します。途中で失敗したときは、そのまま動かし直せます。
 - 公開済みなら、イメージを push する前に止めます。添付も ghcr のタグも変えません。
 - 公開済みのリリースを直すときは、新しいバージョンのタグを打ちます。immutable releases が有効だと、Release を消しても同じタグの名前は使えません。
+
+動かし直したときの動きは、workflow をこの形に作っただけで、実物ではまだ確かめていません。
 
 #### 脆弱性が見つかったときの調べ方
 
