@@ -71,6 +71,11 @@ patch、minor、major は、更新の対象として名指しされた依存（�
 - uv は `versioning-strategy` を指定しません。`pyproject.toml` の `[project]` に `description` を書き、PyPI に無い名前を付けます。Dependabot がライブラリとみなし、範囲を広げる方針を選びます
 - Terraform のプロバイダは `~>` で書きます
 
+uv に `versioning-strategy: increase-if-necessary` を書いても、効きません。
+2026-12-11 に、`/api` の設定へ一時的に入れて確かめました（#151）。
+Dependabot の実行のログでは、渡された値が `"requirements-update-strategy":null` のままでした（[実行 48806846031](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48806846031)）。
+方針は、指定が無いときと同じ `widen_ranges` でした。npm の実行では、同じ欄に `bump_versions_if_necessary` が入ります。
+
 ### コード所有者
 
 `.github/CODEOWNERS` で、すべてのファイルに個人のコード所有者（`kazufusa`）を付けています。ロックファイルも含みます。
