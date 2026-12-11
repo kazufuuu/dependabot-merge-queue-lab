@@ -17,6 +17,8 @@ just（タスクランナー）も同じ。PyPI の rust-just を開発用の依
 
 どの管理場所も、Dependabot は書き換えられない。書き換えられるのは Dockerfile の
 FROM なので、dependabot/Dockerfile を Dependabot 用の Dockerfile として置き、Dependabot にはそこを上げさせる。
+Dependabot が上げるのは Terraform 本体だけ。Python と Node は、security-release の workflow が
+セキュリティの修正を含むバージョンだけ、Dependabot 用の Dockerfile と管理場所を一緒に書き換える。
 このスクリプトの sync は、Dependabot 用の Dockerfile のバージョンを .python-version などへ写すだけを行う。新しいバージョンは探さない。
 
 使い方:

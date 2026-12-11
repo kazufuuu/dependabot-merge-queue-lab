@@ -18,7 +18,8 @@
 種別は、同じコミットメッセージに Dependabot が書く「from 旧 to 新」のバージョンから求める。
 
 開発用の依存の minor は、設定（AUTOMERGE_DEV_MINOR）で足せる。既定では無効。
-Python と Node のランタイムの更新は、ロックファイル以外が変わるので、patch でも人が判断する。
+Terraform 本体と、Python と Node のランタイムの更新は、ロックファイル以外が変わるので、patch でも人が判断する。
+Python と Node は今、Dependabot が無視する。それより前に出た PR のために、扱いを残す。
 
 条件を満たさない PR には、`needs-review` ラベルと理由のコメントを付ける。レビューの依頼は CODEOWNERS が付ける。
 承認とマージキューへの投入は、専用の GitHub App のトークンで行う。

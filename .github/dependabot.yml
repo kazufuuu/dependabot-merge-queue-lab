@@ -79,7 +79,9 @@ updates:
 
   # Python と Node のランタイム、Terraform 本体のバージョンの管理場所は、.python-version、.node-version、infra/versions.tf にある。
   # Dependabot はそこを書き換えられない。
-  # Dependabot 用の dependabot/Dockerfile を上げさせ、version-sync の workflow が .python-version などへ写す。
+  # Dependabot には、Dependabot 用の dependabot/Dockerfile を上げさせる。
+  # version-sync の workflow が、それを infra/versions.tf などへ写す。
+  # ここで PR を出すのは Terraform 本体だけ。Python と Node は、ignore で全部のバージョンを無視する。
   # cooldown は Docker Hub のイメージにしか効かないので、Dependabot 用の Dockerfile には Docker Hub のイメージを書く。
   # 日数は、タグが Docker Hub に push された時刻から数える。cooldown を消しても、既定の 3 日がかかる。
   # 閉じた PR と同じバージョンの PR を、Dependabot は出し直さない。新しいバージョンが出ると、新しい PR を出す。
@@ -87,7 +89,7 @@ updates:
   - package-ecosystem: docker
     directory: /dependabot
     # コンテナイメージには、Dependabot のセキュリティアップデートが無い。ここでは通常の更新だけを、cooldown のあとに出す。
-    # Python と Node のセキュリティアップデートは、security-release の workflow が待たずに出す。
+    # Python と Node は、security-release の workflow だけが PR を出す。セキュリティの修正を含むバージョンだけを、待たずに出す。
     schedule:
       interval: weekly
       day: monday
@@ -100,14 +102,14 @@ updates:
     commit-message:
       prefix: deps
     ignore:
-      # 互換性が変わる大きい更新は、人が時期を決めて上げる。PR を出さない。
-      # Python は patch だけを出す。minor（3.13 から 3.14）は、requires-python や依存の対応が要る。
+      # Python と Node のランタイムは、PR をセキュリティの修正を含むバージョンだけにする（2026-12-11 の決定）。
+      # update-types も versions も書かないと、その依存の全部のバージョンを無視する。
+      # Dependabot 用の Dockerfile の python と node の行は残す。security-release の workflow が書き換える先になる。
+      # 修正を含まない patch は PR にならず、次のセキュリティリリースでまとめて上がる。
+      # Node は、セキュリティリリースがいちばん新しい minor に出るので、minor も上がる。
+      # Python の minor と major、Node の major は、今までどおり人が時期を決めて上げる。
       - dependency-name: python
-        update-types: ["version-update:semver-minor", "version-update:semver-major"]
-      # Node は同じ major の中を出す。Node は、セキュリティアップデートも含めて、いちばん新しい minor にしか出さない。
-      # patch だけに絞ると、何も届かなくなる。
       - dependency-name: node
-        update-types: ["version-update:semver-major"]
       # Terraform は、patch、minor、major のどれも出す。
 
   - package-ecosystem: github-actions
