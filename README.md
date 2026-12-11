@@ -586,12 +586,23 @@ Release の添付（SBOM）は、公開のリポジトリでは誰でもダウ�
 
 このリポジトリには本番へ出すリリースの流れはありません。この workflow は見本で、この仕組みを入れる先のリリースの workflow の形を示します。試しのタグ `v0.0.2` で、実物を通しました（2026-11-18）。
 そのあと、2026-12-11 に、3 つの点を変えました。フロントエンドの SBOM を、依存を入れずにロックファイルだけから作ります（`npm sbom --package-lock-only`）。イメージの SBOM の証明は、`attest-sbom` から `actions/attest` に替えました。証明の検証では、署名した workflow を指定します。
-変えたあとの形は、次のリリースのタグを打つまで動かないので、実物では確かめていません。この節の実物の記録は、どれも `v0.0.2` のものです。
-
 immutable releases（公開した Release の添付とタグを変えられなくする GitHub の機能）にも合わせました。
 Release を下書きで作り、SBOM を添付してから公開します。同じタグの Release が公開済みなら、イメージを push する前に止めます。
 immutable releases が有効なら、公開のあとに `gh release verify` で Release の attestation を確かめます。無効なら、この確認は飛ばします。
-この形も、実物ではまだ確かめていません。手順とやり直しのときの動きは、[マニュアル](docs/manual.md)の「リリースの手順」にあります。
+手順とやり直しのときの動きは、[マニュアル](docs/manual.md)の「リリースの手順」にあります。
+
+変えたあとの形は、試しのタグ `v0.0.3` で実物を通しました（2026-12-11、[実行 48745852632](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48745852632)）。
+このリポジトリでは、同じ日に immutable releases を有効にしています（[GitHub の設定](docs/github-settings.md)）。
+全部の step が成功し、Release `v0.0.3` は 17:34（JST）に公開されました。`isImmutable` は `true` です。
+
+- フロントエンドの SBOM は、ロックファイルだけから作れました。パッケージは root の `web` を含めて 3 件です。`date-fns 4.1.0` を含み、`vitest` と `typescript` は含みません。
+- イメージの SBOM は 124 件で、`openssl 3.5.7-1~deb13u3` と `python 3.13.16` が入っています。
+- イメージの来歴と SBOM の証明は、その場の検証を通りました。検証では、署名した workflow に `release.yml` を指定しています。
+- 公開のあとの `gh release verify` が成功し、2 つの添付の `gh release verify-asset` も通りました。手元からの `gh release verify v0.0.3` も通りました。
+
+やり直しのときの動きは、まだ実物で確かめていません。下書きが残ったときの続きと、公開済みのときに止まるところです。immutable releases が無効のときに、検証を飛ばす動きも確かめていません。
+公開済みの Release の添付を変えようとして断られるところも、試していません。
+「SBOM の形式」と「かかる時間」の数字は、`v0.0.2` で測ったものです。
 
 #### SBOM の形式
 
