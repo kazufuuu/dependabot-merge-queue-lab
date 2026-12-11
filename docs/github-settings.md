@@ -258,6 +258,16 @@ plan は、規則の引数を GitHub が返すものと全部比べます。
 GitHub が新しい引数を足したときは、plan に差が出るので、その値をファイルに書き足します。
 id、作成日時、`current_user_can_bypass` のように、GitHub が付ける情報は比べません。
 
+2026-12-11 に、`enforcement` を `disabled` にした仮の ruleset で、`PUT repos/<owner>/<repo>/rulesets/<id>` の動きを確かめました。この ruleset は、終わったあとで消しました。
+
+- `name` だけを渡すと、`name` だけが変わりました。`enforcement`、`conditions`、`rules` は残りました
+- `rules` に `deletion` の規則 1 つだけを渡すと、規則はその 1 つだけになりました。渡さなかった `non_fast_forward` と `pull_request` の規則は消えました。`name`、`enforcement`、`conditions` は残りました
+- `pull_request` の規則に、引数を `required_approving_review_count` だけ渡すと、HTTP 422（`Invalid property /rules/0`）で断られました。何も変わりませんでした
+
+最上位の項目は、渡したものだけが変わります。`rules` の配列は丸ごと置き換わります。規則の引数は省かずに書きます。足りないと HTTP 422 で断られます。
+そのため apply は、ファイルに書いた ruleset の全体を PUT の本文にします（`settings.py` の `diff_rulesets`）。
+人が ruleset を一時的に緩めるときも、今の ruleset を読み、変えたい値だけを書き換えて、全体を送ります。
+
 ### アクセスの経路
 
 宣言の場所は `settings.json` の `checks` で、扱いはすべて読むだけです。
@@ -309,7 +319,10 @@ plan は、App の権限とインストールの権限を別々に比べます�
 |---|---|---|
 | `pull_requests: write` | PR の承認。PR へのラベル `automerge` の付与。マージキューへの投入（auto-merge の有効化）。セキュリティアップデートの PR の作成 | どの PR でも承認、ラベル、コメント、閉じることができる。承認は `main` の承認 1 件に数えられる |
 | `contents: write` | マージキューへの投入。PR のブランチへ、バージョンを写すコミットを足す。セキュリティアップデートのブランチを作る | main 以外のブランチを作り、書き換え、消せる。Release を作れる |
-| `metadata: read` | GitHub が全部の App に付ける読み取りの権限 | リポジトリの基本の情報を読める |
+| `metadata: read` | GitHub が全部の App に付ける読み取りの権限 | リポジトリの基本の情報（名前や説明、タグ、トピック、コラボレーターなど）を読める。ファイルの中身、PR、secrets は読めない |
+
+`metadata: read` で読める API は、[GitHub App に必要な権限の一覧](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)の「Metadata」の節にあります。
+ファイルの中身、PR、secrets の API は、この節に無く、別の権限の節にあります。
 
 権限が広い分は、次の設定で抑えています。
 
@@ -347,6 +360,13 @@ App の ID とインストールの ID は秘密ではありませんが、リ�
 | `.github/workflows/dependabot-merge.yml` | `merge` | 振り分けを通った PR を承認し、ラベル `automerge` を付け、マージキューに入れる | `contents: write`、`pull_requests: write`、`metadata: read` |
 | `.github/workflows/version-sync.yml` | `push` | Dependabot の PR のブランチに、バージョンを写したファイルのコミットを足す | `contents: write`、`metadata: read` |
 | `.github/workflows/security-release.yml` | `open` | Python と Node のセキュリティアップデートのブランチを作り、PR を出し、ラベルを付ける | `contents: write`、`pull_requests: write`、`metadata: read` |
+
+App の名前は `kazufuuu-dependabot-automerge` ですが、Dependabot の PR のためだけには使いません。`security-release` は、App で PR を出します。
+承認する PR を Dependabot の PR に絞るのは、App の設定ではありません。`dependabot_merge.py` が確かめます。
+`read_pull_request` は PR の作者が Dependabot かを、`classify` はコミットが Dependabot の署名つきかを確かめます。
+`security-release` が出す PR は、作者が App なので、`read_pull_request` で対象から外れます。自動マージされず、人が判断します。
+App の説明（`description`）は「CI の通った patch の更新を承認し、マージキューに入れる」です。PR を出す役割には触れていません。
+説明は App の設定画面でしか変えられず、直していません（「読めない設定と比べていない設定」）。
 
 トークンに付ける権限は、スクリプトに書いてあります（`dependabot_merge.py` の `MERGE_PERMISSIONS`、`version_sync.py` の `PUSH_PERMISSIONS`、`security_release.py` の `OPEN_PERMISSIONS`）。
 トークンを作るときに、この権限をインストールのトークンの API（`access_tokens`）に渡します。
