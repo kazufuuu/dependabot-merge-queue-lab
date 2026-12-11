@@ -76,6 +76,12 @@ uv に `versioning-strategy: increase-if-necessary` を書いても、効きま�
 Dependabot の実行のログでは、渡された値が `"requirements-update-strategy":null` のままでした（[実行 48806846031](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48806846031)）。
 方針は、指定が無いときと同じ `widen_ranges` でした。npm の実行では、同じ欄に `bump_versions_if_necessary` が入ります。
 
+同じ動きが、Dependabot の本体のリポジトリに報告されています（[dependabot-core #16112](https://github.com/dependabot/dependabot-core/issues/16112)。2026-08-31 に起票、2026-12-11 の時点で未解決）。
+この issue のコメントで、コントリビューターが原因を調べています。uv では job の定義の `requirements-update-strategy` が `null` になり、値が updater に届く前に落ちている、という内容です。
+updater に `bump_versions_if_necessary` を直接渡すと、uv でも指定どおりに動いた、とも書いています。`versioning-strategy: increase` でも同じことが起きる、という別の利用者の報告もあります。
+GitHub の文書は、`versioning-strategy` に対応するエコシステムとして uv を挙げています。uv で効かない値があることは、文書には書かれていません。
+GitHub の担当者による説明は、見つかっていません。issue が解決されたら、uv でも `increase-if-necessary` を指定する形に戻せます。
+
 ### コード所有者
 
 `.github/CODEOWNERS` で、すべてのファイルに個人のコード所有者（`kazufusa`）を付けています。ロックファイルも含みます。
