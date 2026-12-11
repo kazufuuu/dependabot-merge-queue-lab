@@ -31,6 +31,8 @@ updates:
 
   - package-ecosystem: uv
     directory: /api
+    # 実験: サービスがこの値を uv に渡すかを、実行ログで確かめる。確かめたら消す。
+    versioning-strategy: increase-if-necessary
     schedule:
       interval: weekly
       day: monday
