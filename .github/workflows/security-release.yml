@@ -2,7 +2,8 @@ name: security-release
 
 # Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。
 # 予約は 4 時間ごとだが、予約実行は GitHub に間引かれるので、間隔は一定でない。
-# 通常の更新は Dependabot が、cooldown のあとに出す。スクリプトは常に main のバージョンで動かす。
+# Python と Node のランタイムの PR は、この workflow だけが出す。Dependabot は python と node を無視する。
+# スクリプトは常に main のバージョンで動かす。
 on:
   schedule:
     - cron: "47 */4 * * *"

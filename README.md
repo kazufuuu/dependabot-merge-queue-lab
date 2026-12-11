@@ -41,7 +41,7 @@ patch の更新はテストが通れば自動でマージし、それ以外は�
 | Terraform のプロバイダ | `infra/versions.tf` の `required_providers` → `infra/.terraform.lock.hcl` |
 | GitHub Actions | `.github/workflows/*.yml` の `uses:` → `.github/workflows/actions.lock` |
 
-Dependabot 用の Dockerfile（`dependabot/Dockerfile`）は、バージョンを管理する場所ではありません。Dependabot に新しいバージョンを見つけさせるためのファイルです。中身は、機械が `.python-version`、`.node-version`、`infra/versions.tf` に揃えます（「バージョンの更新の流れ」）。
+Dependabot 用の Dockerfile（`dependabot/Dockerfile`）は、バージョンを管理する場所ではありません。新しいバージョンを PR にするためのファイルです。Terraform 本体は Dependabot が、Python と Node は `security-release` の workflow が上げます。中身は、機械が `.python-version`、`.node-version`、`infra/versions.tf` に揃えます（「バージョンの更新の流れ」）。
 
 ## 運用の決まり
 
@@ -50,10 +50,10 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）は、バージョン�
 | 範囲の中の patch | ロックファイルだけ | CI が通れば自動で承認し、マージキューに入れる |
 | 範囲の中の minor | ロックファイルだけ | 人が判断する。コード所有者の承認が要る |
 | 範囲を超える更新、major | manifest も変わる | 人が判断する。コード所有者の承認が要る |
-| Python と Node のランタイム、Terraform 本体のバージョン | 管理場所（`.python-version`、`.node-version`、`infra/versions.tf`）と、Dependabot 用の Dockerfile | 人が判断する。コード所有者の承認が要る。Python は patch だけ、Node は同じ major の中だけ、Terraform は全部の PR が出る |
-| Python と Node の、セキュリティアップデート | 管理場所と、Dependabot 用の Dockerfile | cooldown なしで workflow が PR を出す。人が判断する。コード所有者の承認が要る |
+| Terraform 本体のバージョン | 管理場所（`infra/versions.tf`）と、Dependabot 用の Dockerfile | 人が判断する。コード所有者の承認が要る。patch、minor、major の全部の PR が出る |
+| Python と Node のランタイム | 管理場所（`.python-version`、`.node-version`）と、Dependabot 用の Dockerfile | workflow が、セキュリティアップデートの PR だけを cooldown なしで出す。人が判断する。コード所有者の承認が要る |
 | 固定したバージョン（Actions の `uses:`、`==` で書いた依存。ビルドバックエンドの hatchling を含む） | バージョンを書いたファイル | 人が判断する。コード所有者の承認が要る |
-| セキュリティアップデート | 通常の更新と同じ | cooldown なしで、依存ごとに出る。振り分けは、通常の更新と同じ。patch でロックファイルだけなら、CI が通れば自動でマージする |
+| Dependabot のセキュリティアップデート | 通常の更新と同じ | cooldown なしで、依存ごとに出る。振り分けは、通常の更新と同じ。patch でロックファイルだけなら、CI が通れば自動でマージする |
 | CI が落ちた patch | ロックファイルだけ | 承認せず、人が判断する。コード所有者の承認が要る |
 
 自動マージの条件は、semver の種別と、変わるファイルの 2 つです。
@@ -141,7 +141,7 @@ PR にまとめるのはバージョンが連動するライブラリ群だけ�
 | ライブラリの minor | 6 本（vitest の群の 1 本を含む） | 依存ごとに、新しい minor が出た週に 1 本 |
 | ライブラリの major | 2 本 | 依存ごとに、新しい major が出た週に 1 本 |
 | ライブラリの patch で、人に回ったもの | 1 本（テストが落ちた phonenumbers） | テストが落ちたとき（マージキューの CI で落ちたときを含む）と、`==` で固定した依存 |
-| Python と Node のランタイム、Terraform 本体 | 4 本（Dependabot の 3 本と、`security-release` の Node の 1 本） | 対象ごとに 1 本。新しいバージョンが出ると、同じ PR が作り直される作り（新しいバージョンでは未確認。「バージョンの更新の流れ」）。main のバージョンが変わったときは、新しい PR に置き換わるか、同じ PR のまま作り直された。目印の無いコミットが残る Terraform 本体の #103 を閉じると、新しいバージョンの PR が出た。セキュリティアップデートは、別の 1 本を出す作り |
+| Python と Node のランタイム、Terraform 本体 | 4 本（Dependabot の 3 本と、`security-release` の Node の 1 本） | 2026-12-11 から、Python と Node はセキュリティアップデートの PR だけになった。Dependabot の PR は Terraform 本体の 1 本。新しいバージョンが出ると、同じ PR が作り直される作り（新しいバージョンでは未確認。「バージョンの更新の流れ」）。main のバージョンが変わったときは、新しい PR に置き換わるか、同じ PR のまま作り直された。目印の無いコミットが残る Terraform 本体の #103 を閉じると、新しいバージョンの PR が出た。セキュリティアップデートは、別の 1 本を出す作り |
 | GitHub Actions | 1 本 | 週に 1 本 |
 
 2026-12-11 11:32（JST）の時点で開いている PR は、14 本です。
@@ -151,7 +151,7 @@ PR にまとめるのはバージョンが連動するライブラリ群だけ�
 今開いている Node のランタイムの PR は、Dependabot の #140 と、`security-release` の [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) です。#140 と #144 を除く 12 本は、実験の前から開いている更新です。
 2026-12-10 の時点では 15 本でした。pytest の minor の 2 本が入り（[PR #82](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/82)、[PR #84](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/84)）、Node のセキュリティアップデートが 1 本出ました（[PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)）。
 本数が多いのは、このリポジトリを古いバージョンから始めたためです。溜まっていた更新が、2026-11-15 の 1 回目の実行でまとめて出ました。人が PR を判断したのは、2026-11-17 のあと、2026-12-10 の #82 と #84 だけです。ほかの PR は開いたままです。
-2 週目以降に、週に何本出るかは、測っていません。週に出る本数の上限は、依存の数（ライブラリ 17、ランタイムと Terraform 本体 3、Actions 1）です。
+2 週目以降に、週に何本出るかは、測っていません。週に出る本数の上限は、依存の数（ライブラリ 17、Terraform 本体 1、Actions 1）です。Python と Node のセキュリティアップデートは、これとは別に出ます。
 
 種別でまとめていたときは、patch の PR はディレクトリごとに 1 本、CI も 1 回でした。依存ごとに出す形では、patch の更新がある依存の数だけ、PR と CI が増えます。
 同じロックファイルの patch が 3 本以上重なった場合は、測れていません。このリポジトリには、同時に patch の更新がある依存が、ロックファイルごとに 1 つしかありませんでした。
@@ -339,6 +339,8 @@ Dependabot 用の Dockerfile を読むときは、種類が設定とちょうど
 本番のイメージのビルドも、同じ設定から種類を取ります（`api/build.sh` が、バージョンに種類を付けたタグを `PYTHON_TAG` で渡します）。そのため、Dependabot が新しいバージョンを探すタグと、本番のビルドで使うタグは、種類が同じになります。
 Dependabot は、種類の付いたタグを、同じ種類のままバージョンだけ上げました（`3.13.16-slim` から `3.13.18-slim`。[PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)）。`slim` 以外の種類では確かめていません。
 
+Terraform 本体の更新は、次の流れで入ります。2026-12-11 より前は、Python と Node も同じ流れでした。
+
 1. Dependabot が、Dependabot 用の Dockerfile のバージョンを上げる PR を出す。新しいバージョンを見つけること、cooldown を守ること、PR を作ることは、Dependabot が行う
 2. `version-sync` の workflow が、Dependabot 用の Dockerfile のバージョンを `.python-version` などへ写す。写した変更は、同じ PR にコミットとして足す
 3. CI が動く。PR は人に回る。コミットが 2 つになるので、自動マージの対象にはならない
@@ -353,8 +355,8 @@ Dependabot が「更新しない」とコメントした PR には、`version-sy
 Node の PR（#102）は、00:13 に作り直されました。上げる先は 24.22.2-slim から 24.23.0-slim に変わりました。00:14 に `version-sync` がコミットを足しました。題は「バージョンの管理場所を dependabot/Dockerfile に合わせる [dependabot skip]」で、目印が入っています。CI は全部通りました。
 Python の PR（#101）と Terraform の PR（#103）は、作り直されませんでした。足されたコミットに目印は無く、上げる先は 3.13.18-slim と 1.17.1 のままでした。
 11:23 に、人が #103 を閉じました。次の Dependabot の実行で、Terraform 本体の新しい PR（#144。1.17.3）が出ました（「目印の有無による違い」）。
-#101 は、閉じずに開けたままにしています。上げる先の 3.13.18 は、Dependabot が出せる範囲（3.13 の patch）で、いちばん新しいバージョンです。閉じると、Dependabot は同じバージョンの PR を出し直しません（「閉じた PR と同じバージョンの扱い」）。
-次の Python のバージョンが出たら、#101 を閉じて、新しい PR を出させます。
+#101 は、閉じずに開けたままにしていました。上げる先の 3.13.18 は、当時 Dependabot が出せる範囲（3.13 の patch）で、いちばん新しいバージョンでした。閉じると、Dependabot は同じバージョンの PR を出し直しません（「閉じた PR と同じバージョンの扱い」）。
+2026-12-11 の決定で、Dependabot は Python と Node の PR を出さなくなりました（この節の後半の、出る PR の範囲の表）。
 
 目印のあるコミットが足された PR で、main のバージョンが変わったときの動きも、実物で見ました。
 ruff と同じ実験（[PR #133](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/133)）で、main の Node（`.node-version` と Dependabot 用の Dockerfile）を 24.20.0 から 24.19.0 に下げました。`.github/dependabot.yml` にも 1 行足して、Dependabot の実行を起こしました。
@@ -364,14 +366,19 @@ ruff と同じ実験（[PR #133](https://github.com/kazufuuu/dependabot-merge-qu
 この続きの実験と、目印の有無による違いは、この節の終わりの「目印の有無による違い」にあります。
 
 出る PR の範囲は、`.github/dependabot.yml` の `ignore` で決めています。
+Python と Node のランタイムは、Dependabot に全部のバージョンを無視させています。
+2026-12-11 に、利用者がランタイムの PR をセキュリティの修正を含むものだけにすると決めたためです。
+Python と Node の PR は、`security-release` の workflow だけが出します（「セキュリティアップデートへの追随」）。
 
 | 対象 | PR が出る更新 | 出ない更新 |
 |---|---|---|
-| Python | patch（3.13.x の中） | minor と major。人が時期を決めて上げる |
-| Node | 同じ major の中（24.x の中の minor と patch） | major。人が時期を決めて上げる |
-| Terraform | patch、minor、major の全部 | なし |
+| Python | セキュリティの修正を含む patch（3.13.x の中）。`security-release` が出す | 修正を含まない patch。minor と major は、人が時期を決めて上げる |
+| Node | セキュリティの修正を含むバージョン（24.x の中）。`security-release` が出す | 修正を含まないバージョン。major は、人が時期を決めて上げる |
+| Terraform 本体 | patch、minor、major の全部。Dependabot が出す | なし |
 
-Node を patch だけに絞らないのは、Node のバージョンの出し方のためです。Node は、セキュリティアップデートも含めて、いちばん新しい minor にしかバージョンを出しません。24.20.0 に 24.20.1 は出ません。patch だけに絞ると、何も届かなくなります。
+セキュリティの修正を含まない patch は、PR になりません。次のセキュリティリリースで、まとめて上がります。
+Node は、セキュリティアップデートも含めて、いちばん新しい minor にしかバージョンを出しません。24.20.0 に 24.20.1 は出ません。そのため、Node のセキュリティアップデートでは、minor も上がります。
+2026-12-11 より前は、Python は patch を、Node は同じ major の中を、Dependabot が cooldown のあとに出していました。
 ランタイムや Terraform 本体の PR が main と衝突したときは、`@dependabot recreate` とコメントします。反応が無いこともあります（[マニュアル](docs/manual.md) の「調べ方」）。目印の無いコミットが足された PR では、`@dependabot rebase` は断られました。2026-12-11 には、目印の無い #101 と #103 への `@dependabot recreate` にも反応がありませんでした。#103 を閉じると、次の Dependabot の実行で新しいバージョンの PR（#144）が出ました。目印のあるコミットで `@dependabot rebase` がどうなるかは、まだ確かめていません。目印のあるコミットが足された Node の PR は、main のバージョンが変わったとき、Dependabot が新しい PR に置き換えました（#102 から #134）。main のバージョンを戻したときは、同じ PR のまま作り直しました（#134）。
 Dependabot 用の Dockerfile の `FROM` の間には、行を挟んでいます。隣り合う行を別々の PR が変えると、1 本目が入ったあとに、2 本目が衝突するためです。
 
@@ -430,7 +437,8 @@ main のバージョンを戻したときは、目印のある PR が、同じ P
 上げる元は 24.19.0-slim から 24.20.0-slim に変わり、上げる先は 24.23.0-slim のままです。01:13 に、`version-sync` が目印のあるコミットを足し直しました。
 
 本当に新しいバージョンが公開されたときの動きは、まだ確かめていません。目印のある PR が同じ PR のまま更新されるか、新しい PR に置き換わるかは、分かっていません。
-`node:24.24.0-slim` が cooldown を過ぎるのは、2026-12-17 02:51（JST）です。そのあとの Dependabot の実行で分かります。
+2026-12-11 から、Dependabot は Node を無視するので、`node:24.24.0-slim` では確かめられなくなりました。
+Terraform 本体の次のバージョン（1.17.3 より新しいもの）が cooldown を過ぎたあとの Dependabot の実行で確かめます。[PR #144](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/144) には、目印のあるコミットが足してあります。この PR がどうなるかを見ます。
 
 #### 閉じた PR と同じバージョンの扱い
 
@@ -509,12 +517,13 @@ uv の同じ働きの設定（`exclude-newer`）は入れていません。設�
 
 ### セキュリティアップデートへの追随
 
-セキュリティアップデートと通常の更新の違いは、cooldown を置くかどうかだけです。
+ライブラリでは、セキュリティアップデートと通常の更新の違いは、cooldown を置くかどうかだけです。
+Python と Node のランタイムは、2026-12-11 から、通常の更新の PR を出しません。
 
 | 対象 | 通常の更新 | セキュリティアップデート |
 |---|---|---|
 | ライブラリ（PyPI、npm） | Dependabot が、7 日待って出す | Dependabot のセキュリティアップデートが、待たずに出す |
-| Python と Node のランタイム | Dependabot が、7 日待って出す | `security-release` の workflow が、待たずに出す（[PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)） |
+| Python と Node のランタイム | PR を出さない。次のセキュリティアップデートで、まとめて上がる（2026-12-11 より前は、Dependabot が 7 日待って出していた） | `security-release` の workflow が、待たずに出す（[PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)） |
 | uv | ライブラリと同じ | ライブラリと同じ（PyPI のパッケージなので、Dependabot のセキュリティアップデートが届く） |
 
 ライブラリのセキュリティアップデートが待たずに自動で入るのは、次の全部を満たすときです。
@@ -545,13 +554,17 @@ minor や major になる修正、manifest が変わる修正、CI が落ちる�
 - 探す job は鍵を持ちません。PR を出す job は鍵を持ち、main のファイルと、渡されたバージョンの数字だけを使います
 - PR は App が出すので、自動マージの対象になりません。コード所有者のレビューが要ります
 
-Dependabot は、7 日たつと同じバージョンを通常の更新として出します。先の PR が 7 日より長く開いたままだと、同じバージョンの PR が 2 本になります。
-先に出た PR を入れてください。後から出た PR は、変更が無くなるので、Dependabot が閉じる見込みです（閉じるところは、まだ見ていません）。
+2026-12-11 より前は、7 日たつと、Dependabot も同じバージョンを通常の更新として出していました。
+今は Dependabot が Python と Node を無視するので、同じバージョンの PR が 2 本になることはありません。
+代わりに、見分けの取りこぼしを拾う手立てが 1 つ無くなりました。
+Python の見分け（OSV と python/cpython のコミット）が修正を見逃しても、今までは 7 日後に Dependabot が同じバージョンを出しました。今は、そのバージョンの PR は出ません。
+補いとして、人が時々、公式のリリースの知らせと照らします（[マニュアル](docs/manual.md) の「ランタイムのセキュリティリリースの照らし合わせ」）。
 
-Docker Hub の公式イメージは、同じタグのまま作り直されます。Dependabot は最後に push された日で cooldown を数えるので、通常の更新は、作り直しのたびに遅れます。
+Docker Hub の公式イメージは、同じタグのまま作り直されます。Dependabot は最後に push された日で cooldown を数えます。そのため、Dependabot 用の Dockerfile の通常の更新（今は Terraform 本体）は、作り直しのたびに遅れます。
 
 Python と Node のランタイム、Terraform 本体の PR は、すべて人が判断します。
-PR が出ると、`.python-version` などのバージョンを書き換えるコミットが機械で足され、CI が動き、コード所有者にレビューの依頼が付きます。人が行うのは承認だけです。
+Terraform 本体の PR が出ると、`infra/versions.tf` を書き換えるコミットが機械で足され、CI が動き、コード所有者にレビューの依頼が付きます。
+`security-release` の PR は、管理場所も一緒に書き換えた形で出ます。どちらも、人が行うのは承認だけです。
 
 ### リリースのときの記録
 
@@ -744,4 +757,4 @@ App の作り方は [docs/github-app.md](docs/github-app.md) に、作成の依�
 - 人が 1 人だけの組織では、ruleset を入れたあとに main を変える手段がありません。自分の PR を自分で承認できないためです。この検証では、main の変更のたびに ruleset を一時的に緩めました。手順は[マニュアル](docs/manual.md)の「人が 1 人の組織で、人の PR を main に入れる手順」にあります
 - App は CODEOWNERS のコード所有者になれないので、コード所有者のレビューの規則で免除しています。App が通す PR をロックファイルだけに絞るのは、振り分けの判定だけです（「コード所有者」）
 - 自動でマージされる patch の PR でも、コード所有者にレビューの依頼の通知が届きます。CODEOWNERS の依頼は PR を開いた時点で付くので、止められません
-- Python のランタイムの PR（[PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)）には、目印の無いコミットが残っています。Dependabot は、この PR を新しいバージョンで更新しません。上げる先の 3.13.18 は、出せる範囲（3.13 の patch）でいちばん新しいので、今は閉じていません。次の Python のバージョンが出たら、閉じて新しい PR を出させます
+- Python と Node のランタイムの PR は、セキュリティの修正を含むバージョンだけです。見分けが修正を見逃すと、そのバージョンの PR は出ません。人が時々、公式のリリースの知らせと照らして補います

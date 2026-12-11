@@ -2,6 +2,8 @@
 
 することは「決まった場所の値を、決まった場所に写す」ことだけ。
 新しいバージョンを探すこと、cooldown を判断すること、PR を作ることは Dependabot に任せる。
+今、Dependabot がこの PR を出すのは Terraform 本体だけ。Python と Node は、Dependabot が無視する。
+Python と Node の扱いは、それより前に出た PR のために残す。
 
 3 つの job に分かれている。鍵を持つのは push だけで、push は PR の中身を取り出さない。
 

@@ -27,7 +27,7 @@ Dependabot（GitHub の機能）が、使っているライブラリやツール
 | CI | PR ごとに自動で動くテストと、本番のイメージのビルド。結果は `all-green` の 1 つにまとまる |
 | マージキュー | 承認済みの PR を、最新の main と合わせて CI を動かし直してから入れる、GitHub の待ち行列 |
 | cooldown | 公開から 7 日たつまで、そのバージョンを取り込まない決まり。セキュリティアップデートには置かない |
-| Dependabot 用の Dockerfile | Dependabot に新しいバージョンを見つけさせるためだけのファイル（`dependabot/Dockerfile`）。バージョンを管理する場所ではない。中身は機械が `.python-version` などに揃える |
+| Dependabot 用の Dockerfile | 新しいバージョンを PR にするためだけのファイル（`dependabot/Dockerfile`）。Terraform 本体は Dependabot が、Python と Node は `security-release` の workflow が上げる。バージョンを管理する場所ではない。中身は機械が `.python-version` などに揃える |
 | GitHub App（App） | この仕組み専用の、機械のアカウントにあたるもの。条件を満たした PR を承認して、マージキューに入れる。人のアカウントではない |
 | コード所有者 | `.github/CODEOWNERS` に書いた、ファイルの責任者。このリポジトリでは、1 人（`kazufusa`）が、すべてのファイルのコード所有者になっている |
 | 組織の所有者 | GitHub の organization の owner。設定の反映（`settings-apply`）や、App の作成を行う。前の行の「コード所有者」（ファイルの責任者）とは別 |
@@ -53,7 +53,7 @@ Dependabot（GitHub の機能）が、使っているライブラリやツール
 
 手元、CI、本番のイメージは、どれもこの表のファイルからバージョンを読みます。
 
-Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node、Terraform のバージョンが並んでいます。ただし、バージョンを管理する場所ではありません。Dependabot に新しいバージョンを見つけさせるためのファイルです。中身は、機械が `.python-version`、`.node-version`、`infra/versions.tf` に揃えます。
+Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node、Terraform のバージョンが並んでいます。ただし、バージョンを管理する場所ではありません。新しいバージョンを PR にするためのファイルです。Terraform 本体は Dependabot が、Python と Node は `security-release` の workflow が上げます。中身は、機械が `.python-version`、`.node-version`、`infra/versions.tf` に揃えます。
 バージョンを確かめるときも、書き換えるときも、`.python-version`、`.node-version`、`infra/versions.tf` を見てください。Dependabot 用の Dockerfile は見ません。
 
 ### 自動で起きること
@@ -63,14 +63,16 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 | ライブラリの patch で、ロックファイルだけが変わる | ロックファイル（`uv.lock`、`api/uv.lock`、`web/package-lock.json`、`infra/.terraform.lock.hcl`） | テストが通ると、`automerge` ラベルが付き、2〜3 分で main に入る | 何もしない |
 | ライブラリの patch で、テストが落ちた | ロックファイル | `needs-review` ラベルと理由のコメントが付く | レビューする |
 | ライブラリの minor、major | 範囲の中ならロックファイルだけ。範囲を超えると、`pyproject.toml`、`package.json`、`infra/versions.tf` も変わる | `needs-review` ラベルが付く | レビューする |
-| Python と Node のランタイム、Terraform 本体 | `.python-version`、`.node-version`、`infra/versions.tf` のどれか 1 つ。Dependabot 用の Dockerfile も一緒に変わる | `needs-review` ラベルが付く。Python は patch だけ、Node は同じ major の中だけ、Terraform は全部の PR が出る | レビューする |
+| Terraform 本体 | `infra/versions.tf`。Dependabot 用の Dockerfile も一緒に変わる | `needs-review` ラベルが付く。patch、minor、major の全部の PR が出る | レビューする |
+| Python と Node のランタイム | `.python-version` か `.node-version`。Dependabot 用の Dockerfile も一緒に変わる | `security-release` が、セキュリティの修正を含むバージョンの PR だけを cooldown なしで出す。`needs-review` ラベルが付く | レビューする |
 | GitHub Actions | `.github/workflows/*.yml` と `.github/workflows/actions.lock` | 週に 1 本にまとまって出る | レビューする |
-| セキュリティアップデート | 通常の更新と同じファイル | cooldown なしで出る。自動で入るか、人が判断するかの分け方は、通常の更新と同じ | ライブラリの patch でテストが通れば、何もしない。ほかはレビューする |
+| Dependabot のセキュリティアップデート | 通常の更新と同じファイル | cooldown なしで出る。自動で入るか、人が判断するかの分け方は、通常の更新と同じ | ライブラリの patch でテストが通れば、何もしない。ほかはレビューする |
 
 届く量の目安は次のとおりです。
 
 - 人が判断する PR は、依存ごとに、新しい minor や major が出た週に 1 本です。GitHub Actions は週に 1 本です
-- Python と Node のランタイム、Terraform 本体は、対象ごとに 1 本です。新しいバージョンが出ると、同じ PR が作り直される作りですが、新しいバージョンで Dependabot が自分から作り直すところは、実物では確かめていません。`@dependabot recreate` で頼むと、Node の PR は新しいバージョンで作り直されました。main のバージョンが変わったときは、新しい PR に置き換わるか、同じ PR のまま作り直されました。目印の無いコミットが残る Terraform 本体の PR は、閉じると新しいバージョンの PR が出ました（README の「バージョンの更新の流れ」）
+- Python と Node のランタイムは、セキュリティアップデートが出たときだけ、対象ごとに 1 本です（2026-12-11 から）
+- Terraform 本体は 1 本です。新しいバージョンが出ると、同じ PR が作り直される作りですが、新しいバージョンで Dependabot が自分から作り直すところは、実物では確かめていません。`@dependabot recreate` で頼むと、Node の PR は新しいバージョンで作り直されました。main のバージョンが変わったときは、新しい PR に置き換わるか、同じ PR のまま作り直されました。目印の無いコミットが残る Terraform 本体の PR は、閉じると新しいバージョンの PR が出ました（README の「バージョンの更新の流れ」）
 - 自動で入る PR は週に最大 17 本です。範囲の中の patch が出うるライブラリの数です
 - 検証の初回（2026-11-15）は、溜まっていた更新がまとめて出て、1 回の実行で 13 本の PR が出ました。その日の終わりに開いていた PR は 14 本です。2 週目以降の本数は測っていません
 
@@ -155,7 +157,7 @@ Python の minor や major を上げるときに書き換える場所は、次�
 
 書き換えたあと、`uv run just workspace` と `uv run just api` で、lint とテストを動かします。新しい Python に対応していない依存があると、`uv run just lock-python` かテストで分かります。
 Python の手順は、3.13.16 から 3.14.9 へ上げて、手元で通しました。lint とテストは通りました。本番のイメージのビルドと、PR にして CI を通すところは、試していません。
-Dependabot の設定（`.github/dependabot.yml` の `ignore`）は、変えなくて構いません。Python を上げたあとは、新しい系列の patch の PR が出ます。
+Dependabot の設定（`.github/dependabot.yml` の `ignore`）は、変えなくて構いません。Python を上げたあとは、新しい系列のセキュリティアップデートの PR が、`security-release` から出ます。
 
 Node の major を上げるときに書き換える場所は、次のとおりです。Node の手順は通して試していません。
 
@@ -233,7 +235,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 
 ### 全体の流れ
 
-1. Dependabot が、週に 1 回、新しいバージョンを確かめて PR を出す。セキュリティアップデートは、待たずに出す
+1. Dependabot が、週に 1 回、新しいバージョンを確かめて PR を出す。セキュリティアップデートは、待たずに出す。Python と Node のランタイムは、Dependabot ではなく `security-release` が、セキュリティアップデートだけを出す
 2. Dependabot 用の Dockerfile を上げる PR には、`version-sync` がコミットを足す。このコミットで、`.python-version` などのバージョンを書き換える
 3. workflow の `ci` が、テストとイメージのビルドを動かす
 4. `dependabot-merge` が、PR を振り分ける。条件を満たす PR は App が承認してマージキューに入れる。それ以外には `needs-review` ラベルと理由のコメントを付ける
@@ -249,7 +251,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | `.github/workflows/dependabot-merge.yml` と `.github/scripts/dependabot_merge.py` | PR の振り分けと、自動マージ |
 | `.github/scripts/dependabot_limit.py` | 開いている PR が上限に近づいたら、Issue で知らせる |
 | `.github/workflows/version-sync.yml` と `.github/scripts/version_sync.py` | Dependabot 用の Dockerfile のバージョンを、`.python-version` などへ写す |
-| `.github/workflows/security-release.yml` と `.github/scripts/security_release.py` | Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。Python と Node は別の PR。今の形で出た実例は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)（Node だけの 1 本） |
+| `.github/workflows/security-release.yml` と `.github/scripts/security_release.py` | Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。ランタイムの PR を出すのは、これだけ。Python と Node は別の PR。今の形で出た実例は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)（Node だけの 1 本） |
 | `.github/scripts/versions.py` | `.python-version` などのバージョンと、Dependabot 用の Dockerfile を読み、揃っていることを確かめる |
 | `justfile` | 人が手で打つ作業の入口。CI も同じレシピを呼ぶ |
 | `.github/workflows/dependabot-stats.yml` | Dependabot の PR の本数を、週に 1 回数える |
@@ -270,7 +272,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | cooldown | `.github/dependabot.yml` の `cooldown` の `default-days` |
 | 同時に開く PR の上限 | `.github/dependabot.yml` の `open-pull-requests-limit` |
 | まとめるライブラリ群 | `.github/dependabot.yml` の `groups` に、名前の並び（`patterns`）で足す。更新の種別ではまとめない |
-| 更新の対象 | `.github/dependabot.yml` に設定を足す。Python や Node のようなランタイムを足すときは、2 か所に足す。Dependabot 用の Dockerfile に `FROM` を、`.github/scripts/versions.py` に読み方を足す。出す更新の範囲（patch だけ、など）は、`ignore` で決める |
+| 更新の対象 | `.github/dependabot.yml` に設定を足す。Python や Node のようなランタイムを足すときは、2 か所に足す。Dependabot 用の Dockerfile に `FROM` を、`.github/scripts/versions.py` に読み方を足す。出す更新の範囲（patch だけ、全部のバージョンを無視する、など）は、`ignore` で決める |
 | ロックファイルの種類 | `.github/scripts/policy.json` の `lockfiles` に足す |
 | イメージの種類（`slim` を別の種類に替える） | `.github/scripts/policy.json` の `image_variants` を書き換える。Dependabot 用の Dockerfile の `FROM` のタグも、同じ種類に書き換える。本番のイメージのビルドは、同じ設定から種類を取るので、書き換えは要らない。設定と `FROM` が食い違うと、CI の `automation` が落ちる。`slim` 以外の種類で Dependabot が PR を出すところは、確かめていない |
 
@@ -362,7 +364,24 @@ workflow の無効化と再開は、実物で確かめました。
 | PR の本数の見直し | 週に 1 回 | `dependabot-stats` の実行結果を見る。人が承認するだけの PR が多ければ、自動の範囲を広げることを考える |
 | 判断待ちの PR の片づけ | Issue が立ったとき | 「Dependabot の PR が上限に近づいています」の Issue に、設定ごとの本数が出る |
 | App の鍵の作り直し | 組織の決まりに従う | [github-app.md](github-app.md) の「鍵の作り直し」。試していない |
+| ランタイムのセキュリティリリースの照らし合わせ | Python か Node の新しいバージョンが出たとき | 「ランタイムのセキュリティリリースの照らし合わせ」の節 |
 | `gh actions-lock` のバージョンの見直し | 拡張の新しいバージョンが出たとき | ロックファイルの書式は変わることがある。新しいバージョンで `uv run just lock-actions` を動かし、CI が通ることを確かめてから上げる |
+
+### ランタイムのセキュリティリリースの照らし合わせ
+
+Python と Node のランタイムの PR は、`security-release` の workflow だけが出します。セキュリティの修正を含むバージョンだけを PR にします。
+2026-12-11 に、利用者がランタイムの PR をセキュリティの修正を含むものだけにすると決めたためです。
+見分けは機械的です。Python は OSV と python/cpython のコミットを、Node は nodejs.org の `security` の値を読みます。
+Python の見分けが修正を見逃すと、そのバージョンの PR は出ません。
+2026-12-11 より前は、7 日後に Dependabot が同じバージョンを出したので、取りこぼしを拾えました。今は拾えません。
+そこで、人が時々、公式のリリースの知らせと照らします。
+
+1. 公式の知らせを見る。Python は python.org のリリースの知らせ（変更点の Security の項）、Node は nodejs.org のブログの Security releases
+2. `.python-version` と `.node-version` より新しく、セキュリティの修正を含むバージョンがあるかを確かめる。Python は同じ minor、Node は同じ major の中だけを見る
+3. あるのに PR が無ければ、`security-release` の実行のログを見る。手で動かし直してもよい（workflow_dispatch）
+4. 見分けの誤りで PR が出ないときは、人が「バージョンを変える手順」でバージョンを上げる
+
+この照らし合わせは、まだ試していません。
 
 ### リリースの記録と、脆弱性の調べ方
 

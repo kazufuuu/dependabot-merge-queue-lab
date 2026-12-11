@@ -1,8 +1,9 @@
 """Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。
 
-コンテナイメージには、Dependabot のセキュリティアップデートが無い。Dependabot は、公式イメージの
-新しいバージョンを、通常の更新として、cooldown のあとに出す。セキュリティアップデートだけは、
-この処理が、待たずに Dependabot 用の Dockerfile と管理場所を上げる PR を出す。
+コンテナイメージには、Dependabot のセキュリティアップデートが無い。Python と Node のランタイムの PR は、
+この処理だけが出す。Dependabot は、python と node の全部のバージョンを無視する（.github/dependabot.yml の ignore）。
+セキュリティの修正を含むバージョンだけを、待たずに Dependabot 用の Dockerfile と管理場所を上げる PR にする。
+修正を含まないバージョンは PR にしない。次のセキュリティリリースで、まとめて上がる。
 
 見分け方は、公開されている情報を機械的に読むだけ。
 
