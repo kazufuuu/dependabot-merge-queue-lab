@@ -17,8 +17,10 @@ Dependabot がこのコミットの上から force push して PR を作り直�
 
 目印の無いコミットが足された PR を、Dependabot は「ほかの人が編集した」として更新しない。
 Dependabot がその旨をコメントした PR には、@dependabot recreate で作り直せることを 1 回だけ知らせる。
+目印の無い #101 と #103 では、2026-12-11 の recreate に反応が無かった。#103 を閉じると、次の Dependabot の実行で
+新しいバージョンの PR が出た。知らせには、この閉じ方も書く。
 
-  notify   Dependabot が更新しないとコメントした PR に、作り直し方をコメントする（鍵なし）
+  notify   Dependabot が更新しないとコメントした PR に、作り直し方と閉じ方をコメントする（鍵なし）
 """
 
 from __future__ import annotations
@@ -58,7 +60,8 @@ NOTICE_MARKER = "新しいバージョンが出ていますが、Dependabot は�
 NOTICE = (
     f"{NOTICE_MARKER}。Dependabot 以外のコミットが足されているためです。\n\n"
     "`@dependabot recreate` とコメントすると、Dependabot がこの PR を作り直します。"
-    "Dependabot 用の Dockerfile を上げる PR なら、作り直したあとに、バージョンの管理場所を写すコミットがもう一度足されます。"
+    "Dependabot 用の Dockerfile を上げる PR なら、作り直したあとに、バージョンの管理場所を写すコミットがもう一度足されます。\n\n"
+    "`@dependabot recreate` に反応が無いときは、この PR を閉じてください。次の Dependabot の実行で、新しいバージョンの PR が出ます。"
 )
 NOTICE_AUTHOR = "github-actions[bot]"
 
@@ -114,7 +117,7 @@ def api_list(path: str) -> list:
 
 
 def notify(repo: str) -> None:
-    """Dependabot が更新しないとコメントした PR に、作り直し方を知らせる。失敗しても、ほかの job を止めない。"""
+    """Dependabot が更新しないとコメントした PR に、作り直し方と閉じ方を知らせる。失敗しても、ほかの job を止めない。"""
     pulls = api_list(f"repos/{repo}/pulls?state=open&per_page=100")
     for pr in pulls:
         if pr["user"]["login"] != DEPENDABOT_COMMITTER:

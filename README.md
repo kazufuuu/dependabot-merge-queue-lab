@@ -134,19 +134,21 @@ PR にまとめるのはバージョンが連動するライブラリ群だけ�
 | CI の回数 | PR 1 本につき 1 回。自動でマージされる PR は、マージキューの CI が 1 回と、main に入ったあとの CI が 1 回加わる（PR #79 では、合わせて 3 回）。バージョンの同期がコミットを足す PR は、もう 1 回 |
 | 同じロックファイルを変える PR どうしの衝突 | 起きなかった。`uv.lock` を変える PR が 4 本開いた状態で 1 本が入っても、残りは作り直されず、CI も走り直さなかった |
 
-人が判断する PR の本数は、次のとおりです。2026-12-11 02:35（JST）の時点の記録です。
+人が判断する PR の本数は、次のとおりです。2026-12-11 11:32（JST）の時点の記録です。
 
 | 種類 | 開いている本数（2026-12-11） | ふだんの出方 |
 |---|---|---|
 | ライブラリの minor | 6 本（vitest の群の 1 本を含む） | 依存ごとに、新しい minor が出た週に 1 本 |
 | ライブラリの major | 2 本 | 依存ごとに、新しい major が出た週に 1 本 |
 | ライブラリの patch で、人に回ったもの | 1 本（テストが落ちた phonenumbers） | テストが落ちたとき（マージキューの CI で落ちたときを含む）と、`==` で固定した依存 |
-| Python と Node のランタイム、Terraform 本体 | 4 本（Dependabot の 3 本と、`security-release` の Node の 1 本） | 対象ごとに 1 本。新しいバージョンが出ると、同じ PR が作り直される作り（新しいバージョンでは未確認。「バージョンの更新の流れ」）。main のバージョンが変わったときは、新しい PR に置き換わるか、同じ PR のまま作り直された。セキュリティアップデートは、別の 1 本を出す作り |
+| Python と Node のランタイム、Terraform 本体 | 4 本（Dependabot の 3 本と、`security-release` の Node の 1 本） | 対象ごとに 1 本。新しいバージョンが出ると、同じ PR が作り直される作り（新しいバージョンでは未確認。「バージョンの更新の流れ」）。main のバージョンが変わったときは、新しい PR に置き換わるか、同じ PR のまま作り直された。目印の無いコミットが残る Terraform 本体の #103 を閉じると、新しいバージョンの PR が出た。セキュリティアップデートは、別の 1 本を出す作り |
 | GitHub Actions | 1 本 | 週に 1 本 |
 
-2026-12-11 02:35（JST）の時点で開いている PR は、14 本です。00:42 の時点の 15 本から、[PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) と [PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135) が閉じ、[PR #140](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/140) が開きました。
+2026-12-11 11:32（JST）の時点で開いている PR は、14 本です。
+00:42 の時点は 15 本でした。02:35 までに、[PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) と [PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135) が閉じ、[PR #140](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/140) が開きました。
+11:32 までに、Terraform 本体の [PR #103](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/103) を人が閉じ、[PR #144](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/144)（1.16.5 から 1.17.3）が開きました（「目印の有無による違い」）。
 #135 は、実験の変更を戻して main の ruff が上がったあと、Dependabot が閉じました。#134 は、実験で Node の新しいバージョンを無視させたときに、#140 に置き換わりました（「バージョンの更新の流れ」）。
-今開いている Node のランタイムの PR は、Dependabot の #140 と、`security-release` の [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) です。#140 を除く 13 本は、実験の前から開いている更新です。
+今開いている Node のランタイムの PR は、Dependabot の #140 と、`security-release` の [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) です。#140 と #144 を除く 12 本は、実験の前から開いている更新です。
 2026-12-10 の時点では 15 本でした。pytest の minor の 2 本が入り（[PR #82](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/82)、[PR #84](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/84)）、Node のセキュリティアップデートが 1 本出ました（[PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)）。
 本数が多いのは、このリポジトリを古いバージョンから始めたためです。溜まっていた更新が、2026-11-15 の 1 回目の実行でまとめて出ました。人が PR を判断したのは、2026-11-17 のあと、2026-12-10 の #82 と #84 だけです。ほかの PR は開いたままです。
 2 週目以降に、週に何本出るかは、測っていません。週に出る本数の上限は、依存の数（ライブラリ 17、ランタイムと Terraform 本体 3、Actions 1）です。
@@ -345,11 +347,14 @@ Dependabot は、種類の付いたタグを、同じ種類のままバージョ
 GitHub の文書（「Managing pull requests for dependency updates」）には、次の趣旨の記述があります。Dependabot は、余分なコミットが足された PR の rebase をやめます。コミットのメッセージに目印があれば、そのコミットの上から force push します。
 目印が無いと、Dependabot は「ほかの人が編集した PR」とみなし、新しいバージョンが出ても PR を更新しません。作り直された PR はコミットが 1 つに戻るので、`version-sync` がもう一度写します。
 目印のあるコミットの上から、新しいバージョンで Dependabot が PR を更新することは、まだ確かめていません（「目印の有無による違い」）。
-Dependabot が「更新しない」とコメントした PR には、`version-sync` が、`@dependabot recreate` で作り直せることを 1 回だけコメントします。
+Dependabot が「更新しない」とコメントした PR には、`version-sync` が 1 回だけコメントします。`@dependabot recreate` で作り直せることと、反応が無いときは PR を閉じればよいことを書きます。
 目印を入れる前の記録は、次のとおりです。2026-11-15 に出た [PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)、[PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102)、[PR #103](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/103) には、目印の無いコミットが足されていました。Dependabot は、Node と Terraform の PR に 11-23、Python の PR に 11-30、「新しいバージョンがあるが、ほかの人が編集したので更新しない」とコメントしました。3 本とも、11-15 のバージョンのままでした。
 目印を入れたあと、2026-12-11 00:12（JST）に、3 本へ `@dependabot recreate` とコメントしました。止まっている PR への `version-sync` の知らせも、3 本とも付きました。
 Node の PR（#102）は、00:13 に作り直されました。上げる先は 24.22.2-slim から 24.23.0-slim に変わりました。00:14 に `version-sync` がコミットを足しました。題は「バージョンの管理場所を dependabot/Dockerfile に合わせる [dependabot skip]」で、目印が入っています。CI は全部通りました。
-Python の PR（#101）と Terraform の PR（#103）は、作り直されていません（02:35 の時点）。足されたコミットに目印は無く、上げる先は 3.13.18-slim と 1.17.1 のままです。
+Python の PR（#101）と Terraform の PR（#103）は、作り直されませんでした。足されたコミットに目印は無く、上げる先は 3.13.18-slim と 1.17.1 のままでした。
+11:23 に、人が #103 を閉じました。次の Dependabot の実行で、Terraform 本体の新しい PR（#144。1.17.3）が出ました（「目印の有無による違い」）。
+#101 は、閉じずに開けたままにしています。上げる先の 3.13.18 は、Dependabot が出せる範囲（3.13 の patch）で、いちばん新しいバージョンです。閉じると、Dependabot は同じバージョンの PR を出し直しません（「閉じた PR と同じバージョンの扱い」）。
+次の Python のバージョンが出たら、#101 を閉じて、新しい PR を出させます。
 
 目印のあるコミットが足された PR で、main のバージョンが変わったときの動きも、実物で見ました。
 ruff と同じ実験（[PR #133](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/133)）で、main の Node（`.node-version` と Dependabot 用の Dockerfile）を 24.20.0 から 24.19.0 に下げました。`.github/dependabot.yml` にも 1 行足して、Dependabot の実行を起こしました。
@@ -367,7 +372,7 @@ ruff と同じ実験（[PR #133](https://github.com/kazufuuu/dependabot-merge-qu
 | Terraform | patch、minor、major の全部 | なし |
 
 Node を patch だけに絞らないのは、Node のバージョンの出し方のためです。Node は、セキュリティアップデートも含めて、いちばん新しい minor にしかバージョンを出しません。24.20.0 に 24.20.1 は出ません。patch だけに絞ると、何も届かなくなります。
-ランタイムや Terraform 本体の PR が main と衝突したときは、`@dependabot recreate` とコメントします。反応が無いこともあります（[マニュアル](docs/manual.md) の「調べ方」）。目印の無いコミットが足された PR では、`@dependabot rebase` は断られました。目印のあるコミットで `@dependabot rebase` がどうなるかは、まだ確かめていません。目印のあるコミットが足された Node の PR は、main のバージョンが変わったとき、Dependabot が新しい PR に置き換えました（#102 から #134）。main のバージョンを戻したときは、同じ PR のまま作り直しました（#134）。
+ランタイムや Terraform 本体の PR が main と衝突したときは、`@dependabot recreate` とコメントします。反応が無いこともあります（[マニュアル](docs/manual.md) の「調べ方」）。目印の無いコミットが足された PR では、`@dependabot rebase` は断られました。2026-12-11 には、目印の無い #101 と #103 への `@dependabot recreate` にも反応がありませんでした。#103 を閉じると、次の Dependabot の実行で新しいバージョンの PR（#144）が出ました。目印のあるコミットで `@dependabot rebase` がどうなるかは、まだ確かめていません。目印のあるコミットが足された Node の PR は、main のバージョンが変わったとき、Dependabot が新しい PR に置き換えました（#102 から #134）。main のバージョンを戻したときは、同じ PR のまま作り直しました（#134）。
 Dependabot 用の Dockerfile の `FROM` の間には、行を挟んでいます。隣り合う行を別々の PR が変えると、1 本目が入ったあとに、2 本目が衝突するためです。
 
 `version-sync` がするのは、決まった場所の値を決まった場所に写すことだけです（`.github/scripts/versions.py` の `sync`）。
@@ -390,11 +395,11 @@ Dependabot 用の Dockerfile のイメージは Docker Hub のものに限りま
 | 対象 | 開いていた PR | 足されたコミットの目印 | 結果 |
 |---|---|---|---|
 | Node | [PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102) | あり | 新しい PR（#134）が出た。#102 は「Superseded by #134.」で閉じた |
-| Terraform 本体 | [PR #103](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/103) | なし | 新しい PR は出ず、#103 も変わらなかった |
+| Terraform 本体 | [PR #103](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/103) | なし | 新しい PR は出ず、#103 も変わらなかった。#103 を閉じたあとの実行で、新しい PR（#144）が出た |
 
 Terraform 本体の側でも、エラーは出ていません。ログの結果の表には「created | hashicorp/terraform ( from 1.16.5 to 1.17.3 )」と出て、実行は成功で終わります。
 Terraform 本体では、01:23、01:46、02:00、02:20（JST）の実行でも、作成を求めたのに新しい PR は出ませんでした。実行は、[48592090124](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48592090124)、[48596885124](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48596885124)、[48599719604](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48599719604)、[48602629644](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48602629644) です。
-Terraform 本体の 1.17.3 は、2026-12-02 に Docker Hub に push されていて、cooldown を過ぎています。#103 の上げる先は 1.17.1 のままです。
+Terraform 本体の 1.17.3 は、2026-12-02 に Docker Hub に push されていて、cooldown を過ぎています。#103 の上げる先は、閉じるまで 1.17.1 のままでした。
 #103 には、2026-11-23 に Dependabot の次のコメントが付いています。Python の PR（#101）にも、11-30 に同じ文のコメントが付いています。
 
 > A newer version of hashicorp/terraform exists, but since this PR has been edited by someone other than Dependabot I haven't updated it. You'll get a PR for the updated version as normal once this PR is merged.
@@ -403,6 +408,20 @@ Terraform 本体の 1.17.3 は、2026-12-02 に Docker Hub に push されてい
 02:00 の実行では、Node の新しいバージョンを無視させたので、Node の新しい PR（#140）が出ました。main の Node は変わっていません。同じ実行で、Terraform 本体の新しい PR は出ませんでした（「閉じた PR と同じバージョンの扱い」）。
 Dependabot の本体（dependabot-core）は、PR の作成を GitHub のサービスに求めるだけです。作るかどうかは、サービスの側で決まると見ています。サービスの側の判定は公開されていません。目印の有無で決まると明記した公式の記述も、見つかっていません。
 ここまでの観察から、次のように読んでいます。目印の無いコミットが足された PR が開いていると、その依存の新しい PR は作られません。目印があれば、新しい PR が作られます。このとき、古い PR は閉じられます。
+
+目印の無い PR が開いている間は新しい PR が出ない、という読みと合う結果が、もう 1 つ出ました。目印の無いコミットが残る #103 を、人が閉じたときの動きです。
+2026-12-11 00:11 から 02:44（JST）までに、Dependabot の実行は 8 回ありました。8 回とも、Terraform 本体の 1.17.3 の PR の作成を求めましたが、PR は出ませんでした。その間、#103 は開いていました。
+02:44 のあと、閉じるまで実行はありませんでした。#103 の上げる先は 1.17.1 で、00:12 の `@dependabot recreate` にも反応はありませんでした。同じときに頼んだ #101 にも、反応はありませんでした。
+11:23 に、人が #103 を閉じました。Dependabot は、すぐに次のコメントを付けました。
+
+> OK, I won't notify you again about this release, but will get in touch when a new version is available.
+
+11:27 に、Dependabot の設定のコメントを 1 行足す PR（[PR #143](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/143)）をマージしました。このマージで、Dependabot の実行（[実行 48698224062](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/48698224062)）が起きました。
+11:27:43 に、新しい PR（[PR #144](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/144)。1.16.5 から 1.17.3）が出ました。11:28:38 に、`version-sync` が目印のあるコミットを足しました。
+最初のコミットでは、CI の `automation` が落ちました。Dependabot 用の Dockerfile と `infra/versions.tf` のバージョンが、まだ食い違うためです。作りどおりの動きです。
+目印のあるコミットのあとは、9 つのチェックが全部通りました。#144 は minor の更新なので、`needs-review` が付き、人の判断を待っています。
+上げる先のバージョン（1.17.3）は、閉じる前と同じです。閉じる前の 8 回では PR が出ず、閉じたあとの 1 回目で出ました。
+ただし、PR を作るかどうかの判定は公開されていません。閉じたことで出たというのは、観察からの読みです。
 
 main のバージョンを戻したときは、目印のある PR が、同じ PR のまま作り直されました。
 01:10（JST）に実験の変更を戻し、main の Node を 24.19.0 から 24.20.0 に戻しました（[PR #136](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/136)）。
@@ -709,3 +728,4 @@ App の作り方は [docs/github-app.md](docs/github-app.md) に、作成の依�
 - 人が 1 人だけの組織では、ruleset を入れたあとに main を変える手段がありません。自分の PR を自分で承認できないためです。この検証では、main の変更のたびに ruleset を一時的に緩めました。手順は[マニュアル](docs/manual.md)の「人が 1 人の組織で、人の PR を main に入れる手順」にあります
 - App は CODEOWNERS のコード所有者になれないので、コード所有者のレビューの規則で免除しています。App が通す PR をロックファイルだけに絞るのは、振り分けの判定だけです（「コード所有者」）
 - 自動でマージされる patch の PR でも、コード所有者にレビューの依頼の通知が届きます。CODEOWNERS の依頼は PR を開いた時点で付くので、止められません
+- Python のランタイムの PR（[PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)）には、目印の無いコミットが残っています。Dependabot は、この PR を新しいバージョンで更新しません。上げる先の 3.13.18 は、出せる範囲（3.13 の patch）でいちばん新しいので、今は閉じていません。次の Python のバージョンが出たら、閉じて新しい PR を出させます
