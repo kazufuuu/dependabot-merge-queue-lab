@@ -267,12 +267,20 @@ def same_ruleset(want: dict, have: dict) -> bool:
 
 
 def environment_body(want: dict) -> dict:
-    """environment を作るときと変えるときに送る本文。"""
-    return {
+    """environment を作るときと変えるときに送る本文。
+
+    can_admins_bypass は、settings.json に書いたときだけ送る。この引数は PUT の文書に載っていない。
+    2026-12-11 に仮の environment で、この引数だけを送ると、その値だけが変わることを確かめた。
+    待ち時間、レビュアー、使えるブランチの制限は残った。
+    """
+    body = {
         "wait_timer": want.get("wait_timer", 0),
         "reviewers": want.get("reviewers", []),
         "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
     }
+    if "can_admins_bypass" in want:
+        body["can_admins_bypass"] = want["can_admins_bypass"]
+    return body
 
 
 def environment_state(have: dict) -> dict:
@@ -283,6 +291,7 @@ def environment_state(have: dict) -> dict:
         "wait_timer": (rules.get("wait_timer") or {}).get("wait_timer", 0),
         "reviewers": [{"type": r["type"], "id": r["reviewer"]["id"]} for r in reviewers],
         "deployment_branch_policy": have.get("deployment_branch_policy"),
+        "can_admins_bypass": have.get("can_admins_bypass"),
     }
 
 
@@ -298,7 +307,9 @@ def diff_environment(repo: str, name: str, want: dict, have: dict | None, polici
     if have is None:
         ops.append(Op(f"+ environment {name}", "PUT", base, body))
     else:
-        found = differences(body, environment_state(have))
+        # settings.json に書いていない can_admins_bypass は比べない。
+        state = {k: v for k, v in environment_state(have).items() if k in body}
+        found = differences(body, state)
         if found:
             ops.append(Op(f"~ environment {name}（{', '.join(found)}）", "PUT", base, body))
     current = {(policy["name"], policy["type"]) for policy in policies}
@@ -322,21 +333,6 @@ def diff_environment(repo: str, name: str, want: dict, have: dict | None, polici
                 )
             )
     return ops
-
-
-def check_admin_bypass(name: str, want: dict, have: dict | None) -> list[str]:
-    """管理者の免除（can_admins_bypass）を比べる。
-
-    GET の応答にはあるが、PUT の本文の引数として公式の文書に載っていないので、apply では変えない。
-    """
-    if have is None or "can_admins_bypass" not in want or have.get("can_admins_bypass") == want["can_admins_bypass"]:
-        return []
-    note = (
-        f"environment {name} の can_admins_bypass が {have.get('can_admins_bypass')} です。"
-        f"environment の画面の Allow administrators to bypass configured protection rules を"
-        f" {want['can_admins_bypass']} に合わせてください"
-    )
-    return [note]
 
 
 def diff_names(kind: str, want: list[str], have: list[str], how: str) -> list[str]:
@@ -570,7 +566,8 @@ def plan(repo: str, settings: dict) -> Plan:
         ("immutable_releases", "immutable releases", f"repos/{repo}/immutable-releases"),
     ):
         if key in security:
-            ops += diff_switch(summary, path, security[key], gh("GET", path)["enabled"])
+            # immutable releases は、無効のときに 404 を返すことがあると文書にある。そのときは無効として扱う。
+            ops += diff_switch(summary, path, security[key], (get_or_none(path) or {"enabled": False})["enabled"])
     analysis = {k: v for k, v in security.items() if k.startswith("secret_scanning")}
     ops += diff_security_and_analysis(repo, analysis, info.get("security_and_analysis") or {})
 
@@ -619,7 +616,6 @@ def plan(repo: str, settings: dict) -> Plan:
             secrets = [s["name"] for s in gh("GET", f"{base}/secrets", paginate=True)["secrets"]]
         env_variables[name] = variables
         ops += diff_environment(repo, name, want, have, policies)
-        manual += check_admin_bypass(name, want, have)
         how = "docs/github-app.md の手順で登録してください"
         manual += diff_names(f"environment {name} の変数", want.get("variables", []), list(variables), how)
         manual += diff_names(f"environment {name} の secret", want.get("secrets", []), secrets, how)

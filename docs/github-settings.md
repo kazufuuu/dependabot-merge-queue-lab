@@ -16,6 +16,10 @@ App の権限ごとの用途は、この文書の「GitHub App」の節に書い
 2026-12-10 に、このリポジトリで `uv run just settings-plan <owner>/<repo>` を動かしました。
 「<owner>/<repo> の設定は settings.json と同じです」と表示され、終了コードは 0 でした。
 
+2026-12-11 に、4 つの設定を `apply` で切り替えました。
+secret scanning、push protection、environment `automerge` の `can_admins_bypass`、immutable releases です。
+そのあとの `plan` でも、同じ表示になりました。
+
 同じ日に、自動マージの運用で使う設定を `gh api` の GET で洗い出しました。
 洗い出しで見つかった設定のうち、宣言に無かったものを settings.json と ruleset のファイルに足しています。
 足した値は、その時点の実物の値をそのまま写したものです。
@@ -112,9 +116,25 @@ apply は、次の順と決まりで反映します。
 | `vulnerability_alerts` | `true` | Dependabot アラート。セキュリティアップデートの前提 | apply |
 | `automated_security_fixes` | `true` | Dependabot のセキュリティアップデート。cooldown を待たずに PR が出る | apply |
 | `private_vulnerability_reporting` | `false` | 脆弱性の非公開の報告。使っていない | apply |
-| `immutable_releases` | `false` | Release を公開後に変えられなくする機能。使っていない | apply |
-| `secret_scanning`、`secret_scanning_push_protection` | `disabled` | 使っていない | apply |
-| `secret_scanning_non_provider_patterns`、`secret_scanning_validity_checks` | `disabled` | 使っていない | apply |
+| `immutable_releases` | `true` | Release を公開後に変えられなくする機能。公開した Release の添付とタグを守る | apply |
+| `secret_scanning` | `enabled` | リポジトリの中の secret をスキャンし、見つけたらアラートを出す | apply |
+| `secret_scanning_push_protection` | `enabled` | secret を含む push を止める。`secret_scanning` が有効なことが前提 | apply |
+| `secret_scanning_non_provider_patterns`、`secret_scanning_validity_checks` | `disabled` | 使っていない。Free プランの公開のリポジトリで使えるかは、公式の文書から分からない | apply |
+
+secret scanning の 4 つの項目は、`PATCH repos/<owner>/<repo>` で変えます。
+本文の `security_and_analysis` に、変える項目だけを入れます。
+公式の文書「About secret scanning」には、公開のリポジトリでは secret scanning が無料で動くとあります。
+一方で「About push protection」には、リポジトリの push protection に GitHub Secret Protection が要るとあります。
+公開のリポジトリで無料で使えるかは、apply で有効にしたあと、plan に差が残らないことで確かめます。
+
+`secret_scanning_non_provider_patterns` と `secret_scanning_validity_checks` は、有効にする手順の文書にしか出てきません。
+どちらの文書も、手順を Secret Protection の欄に置いています。Free プランの公開のリポジトリで使えるかは、書かれていません。
+そのため、宣言は今の実物と同じ `disabled` のままにしています。
+`secret_scanning_validity_checks` は、`PATCH repos/<owner>/<repo>` の引数の一覧にも載っていません。
+
+`immutable_releases` は、`PUT repos/<owner>/<repo>/immutable-releases` で有効にし、`DELETE` で無効にします。
+今の値は `GET` で読みます。
+API の文書によると、無効のときに 404 が返ることがあります。plan は 404 を無効として扱います。
 
 ### Actions
 
@@ -155,15 +175,23 @@ apply は、次の順と決まりで反映します。
 | 項目 | 値 | 役割 | 扱い |
 |---|---|---|---|
 | `branches` | `["main"]` | main の workflow だけが鍵を読める。ほかのブランチに足した workflow からは読めない | apply |
-| `can_admins_bypass` | `true` | 管理者が保護の規則を免除され、この environment へ強制的にデプロイできる。使えるブランチの制限も免除されるかは、公式の文書に記述が無い | 読むだけ |
+| `can_admins_bypass` | `false` | 管理者も保護の規則を免除されない。`true` にすると、管理者はこの environment へ強制的にデプロイできる。使えるブランチの制限も免除されるかは、公式の文書に記述が無い | apply |
 | `wait_timer` | `0` | 待ち時間を置かない | apply |
 | `reviewers` | `[]` | 鍵を使う job に、人の承認を求めない。求めると自動マージが人の操作待ちになる | apply |
 | `variables` | `AUTOMERGE_APP_ID` | App の ID。名前だけを宣言する | 読むだけ |
 | `secrets` | `AUTOMERGE_APP_PRIVATE_KEY` | App の秘密鍵。名前だけを宣言する | 読むだけ |
 
-`can_admins_bypass` は GET の応答にはありますが、environment を変える API の引数として公式の文書に載っていません。
-そのため apply では変えず、違えば「!」で知らせます。
-確かめる場所は、リポジトリの Settings、Environments、`automerge` の Allow administrators to bypass configured protection rules です。
+`can_admins_bypass` は GET の応答にはありますが、environment を変える API の引数として公式の文書に載っていません（2026-12-11 に確かめました）。
+文書に載っている引数は、`wait_timer`、`prevent_self_review`、`reviewers`、`deployment_branch_policy` です。
+2026-12-11 に、仮の environment で `PUT repos/<owner>/<repo>/environments/<name>` の動きを確かめました。
+`{"can_admins_bypass": true}` だけを渡すと、その値だけが変わりました。待ち時間、レビュアー、使えるブランチの制限は残りました。
+`{}` を渡すと、何も変わりませんでした。
+この結果から、apply は `can_admins_bypass` を比べ、違えば environment の PUT の本文に入れて反映します。
+文書に無い引数なので、GitHub が予告なく扱いを変えることもありえます。そのときは plan に差が残り続けるので分かります。
+PUT の本文には、宣言の `wait_timer`、`reviewers`、使えるブランチの制限も入れます。
+この 3 つも apply の項目なので、本文に入れて宣言の値に揃えます。
+宣言に `can_admins_bypass` が無ければ、比べず、本文にも入れません。
+画面では、リポジトリの Settings、Environments、`automerge` の Allow administrators to bypass configured protection rules で確かめられます。
 
 使えるブランチは、名前と種類（branch か tag か）の組で比べます。同じ名前の tag の規則は、別のものとして消します。
 変数と secret は、宣言に無い名前があっても「!」で知らせます。

@@ -15,9 +15,9 @@
     "vulnerability_alerts": true,
     "automated_security_fixes": true,
     "private_vulnerability_reporting": false,
-    "immutable_releases": false,
-    "secret_scanning": "disabled",
-    "secret_scanning_push_protection": "disabled",
+    "immutable_releases": true,
+    "secret_scanning": "enabled",
+    "secret_scanning_push_protection": "enabled",
     "secret_scanning_non_provider_patterns": "disabled",
     "secret_scanning_validity_checks": "disabled"
   },
@@ -51,7 +51,7 @@
       "branches": [
         "main"
       ],
-      "can_admins_bypass": true,
+      "can_admins_bypass": false,
       "wait_timer": 0,
       "reviewers": [],
       "variables": [
