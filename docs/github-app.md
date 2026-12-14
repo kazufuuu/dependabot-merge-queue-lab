@@ -120,7 +120,7 @@ settings.py は、組織の設定の値を JSON で渡します。`gh api` に `
 
 このリポジトリで確かめた結果は、[app-request.md](app-request.md) に実行の URL つきで書いています。
 
-- patch の更新で、ロックファイルだけを変える Dependabot の PR を待ちます。PR が出た時点で App が承認し、`automerge` ラベルが付き、auto-merge が予約されます。CI が通ると、マージキューを通ってマージされます。今の仕組み（2026-12-14 に作り替えた）では、まだ確かめていません
+- patch の更新で、ロックファイルだけを変える Dependabot の PR を待ちます。PR の CI が動き出した時点で App が承認し、`automerge` ラベルが付き、auto-merge が予約されます。CI が通ると、マージキューを通ってマージされます。今の仕組み（2026-12-14 から 12-15 に作り替えた）では、まだ確かめていません
 - main 以外のブランチに、`environment: automerge` を指定した job を足します。その job は、ブランチが許可されていないという理由で動きません
 - main 以外のブランチに、`GITHUB_TOKEN` で PR を承認する workflow を足します。承認の API は 422 で失敗します
 
@@ -133,7 +133,7 @@ settings.py は、組織の設定の値を JSON で渡します。`gh api` に `
 
 1. App の設定画面の Private keys で、新しい鍵を作る
 2. 「鍵の登録」のコマンドで、secret を新しい鍵に置き換える
-3. 次に自動マージの対象の PR が出たとき、`dependabot-merge` の `merge` の job が成功することを確かめる。この workflow は手動では起動できない
+3. 次に自動マージの対象の PR が出たとき、`dependabot-merge` の `merge` の job が成功することを確かめる。この workflow には手動の起動（`workflow_dispatch`）が無い。開いている Dependabot の PR で CI を動かし直すと、この workflow も動く見込み。試していない
 4. App の設定画面で、古い鍵を消す
 
 ### 一時的に止める

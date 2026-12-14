@@ -48,7 +48,7 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）は、バージョン�
 
 | 更新 | 変わるファイル | 扱い |
 |---|---|---|
-| 範囲の中の patch | ロックファイルだけ | PR が出た時点で App が承認し、auto-merge を予約する。CI が通ると、GitHub がマージキューに入れる |
+| 範囲の中の patch | ロックファイルだけ | PR の CI が動き出した時点で App が承認し、auto-merge を予約する。CI が通ると、GitHub がマージキューに入れる |
 | 範囲の中の minor | ロックファイルだけ | 人が判断する。コード所有者の承認が要る |
 | 範囲を超える更新、major | manifest も変わる | 人が判断する。コード所有者の承認が要る |
 | Terraform 本体のバージョン | 管理場所（`infra/versions.tf`）と、Dependabot 用の Dockerfile | 人が判断する。コード所有者の承認が要る。patch、minor、major の全部の PR が出る |
@@ -118,12 +118,11 @@ PR にまとめるのはバージョンが連動するライブラリ群だけ�
 - グループをやめると、minor の PR が開いたままでも、patch の PR が出て、自動でマージされました（[PR #79](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/79)、[PR #85](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/85)、[PR #87](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/87)）
 
 開発用の依存の minor を自動マージの対象に足すときは、リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にします。変数は `.github/repo-settings/settings.json` の `variables` に書きます。反映は `uv run just settings-apply <owner>/<repo>` で行います。
-workflow はグループの名前を見ません。種別と依存の種類は、`dependabot/fetch-metadata` が、Dependabot が署名したコミットのメッセージから読みます。
+workflow はグループの名前を見ません。種別と依存の種類は、`.github/scripts/dependabot_triage.py` が、Dependabot が署名したコミットのメッセージから読みます。
 
 セキュリティアップデートのメタデータには、種別が書かれません。
-fetch-metadata は、Dependabot が同じコミットメッセージに書く「from 旧いバージョン to 新しいバージョン」から種別を求めます。
-1 つ目の数字が変われば major、2 つ目が変われば minor、どちらも同じなら patch とみなします。
-作り替える前の判定は、数字 3 つのバージョンどうしで 3 つ目だけが上がったときに限って patch としていました。今の判定はそれより緩く、数字が 4 つのバージョンの更新なども patch になりえます。
+`dependabot_triage.py` は、Dependabot が同じコミットメッセージに書く「from 旧いバージョン to 新しいバージョン」から種別を求めます。
+数字 3 つのバージョンどうしで、1 つ目と 2 つ目が同じで、3 つ目が上がっているときだけ patch とみなします。それ以外は、種別を確かめられないとして人が判断します。
 
 ### 同時に開く PR の上限
 
@@ -132,7 +131,7 @@ fetch-metadata は、Dependabot が同じコミットメッセージに書く「
 
 - 実物で確かめました。上限を 3 に下げ、人の判断待ちが 4 本ある状態にすると、patch の PR は作られませんでした。Dependabot の実行は成功し、ログには PR を作ったと読める行（created）が出ますが、PR は作られません。理由は分かっていません（[実行 43684334942](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/43684334942)）。エラーは出ません
 - 上限を 10 に戻すと、同じ PR が出て、自動でマージされました（[PR #87](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/87)）
-- 気づき方: 残りが 2 本以下になると、「Dependabot の PR が上限に近づいています」という Issue が 1 件立ちます。`dependabot-merge` の workflow の `limit` の job が、Dependabot の PR が開く、更新される、閉じるたびに、設定ごとの本数を数えます（`.github/scripts/dependabot_limit.py`）。本数が減ると、Issue は自動で閉じます
+- 気づき方: 残りが 2 本以下になると、「Dependabot の PR が上限に近づいています」という Issue が 1 件立ちます。`dependabot-merge` の workflow の `triage` の job が、Dependabot の PR で CI が動き出すたびに、設定ごとの本数を数えます（`.github/scripts/dependabot_limit.py`）。本数が減ると、Issue は自動で閉じます
 - 直し方: 人の判断待ちの PR（`needs-review` ラベル）を、マージするか閉じます。`automerge` ラベルのまま開いて残る PR（CI やマージキューで落ちたもの）も、本数に入ります
 - セキュリティアップデートの PR は、GitHub の文書では、この上限とは別に数えます。このリポジトリでは確かめていません
 
@@ -173,28 +172,32 @@ fetch-metadata は、Dependabot が同じコミットメッセージに書く「
 ### 自動マージの workflow
 
 `.github/workflows/dependabot-merge.yml` が、Dependabot の PR を、自動でマージするものと人が見るものに分けます。
-動くのは、Dependabot の PR が開いたとき、開き直されたとき、head が変わったとき、閉じたときです（`pull_request_target`）。
+動くのは、Dependabot の PR で CI（workflow `ci`）が動き出したときです（`workflow_run` の `requested`）。
+PR が開いたときと、head が変わったときに CI が動くので、そのたびに判定し直します。PR が閉じたときは動きません。
 予約実行と手動の起動はありません。
 
-自動マージの条件は、次の全部です。判定は `triage` の job にあります。
+自動マージの条件は、次の全部です。判定は `.github/scripts/dependabot_triage.py` にあり、`triage` の job が動かします。
 
-- PR の作成者が Dependabot で、最初のコミットが Dependabot の署名つきであること。署名は `dependabot/fetch-metadata` が確かめます
-- その head を push したのが Dependabot で、コミットが 1 つだけであること
+- PR の作成者が Dependabot で、コミットが 1 つだけであること
+- そのコミットの作者が Dependabot で、署名が確かめられていること（GitHub の API の `verification.verified`）
+- その head を push したのが Dependabot であること
 - PR の base が、リポジトリの既定のブランチであること
 - 変わったファイルが、ロックファイル（`uv.lock`、`package-lock.json`、`.terraform.lock.hcl`）だけであること
 - 更新の種別がすべて patch であること。変数 `AUTOMERGE_DEV_MINOR` が `true` なら、開発用の依存の minor も含めます
 
 判定と、そのあとの動きは次のとおりです。
 
-- workflow は main のバージョンで動きます。PR の中身は checkout しません
-- 種別と依存の種類は、fetch-metadata が、Dependabot がコミットメッセージに書くメタデータから読みます
-- head を push したアカウントは、workflow を起こしたアカウント（`github.actor`）で見ます。作者の欄は自由に書けるので、判断に使いません
-- 条件を満たす PR は、PR が出た時点で App が承認し、`automerge` ラベルを付けて、auto-merge を予約します（`gh pr merge --auto`）
+- workflow は main のバージョンで動きます。`triage` の job は main を checkout し、PR の中身は checkout しません
+- 種別と依存の種類は、Dependabot がコミットメッセージに書くメタデータから読みます
+- head を push したアカウントは、その head で CI を起こしたアカウント（CI の実行の actor）で見ます。作者の欄は自由に書けるので、判断に使いません
+- 判定の前に head が変わっていたら、何もせずに終わります。新しい head の CI で、もう一度判定します
+- 条件を満たす PR は、App が承認し、`automerge` ラベルを付けて、auto-merge を予約します（`gh pr merge --auto`）。CI の結果は待ちません
 - CI を待つのは GitHub です。CI が通ると、GitHub が PR をマージキューに入れます
 - 承認は、判定した head のコミットに付けます。予約も同じ head に限ります（`--match-head-commit`）
 - 条件を満たさない PR には、`needs-review` ラベルと理由のコメントを付けます。前の head の予約と `automerge` ラベルが残っていれば、外します。レビューの依頼は GitHub が CODEOWNERS から付けます
-- Dependabot 以外のアカウントが push すると、App の承認は消えます（ruleset `main` の `dismiss_stale_reviews_on_push`）。workflow は予約とラベルを外し、`needs-review` を付けます
-- Dependabot が rebase すると、workflow がもう一度動き、新しい head に承認し直します
+- Dependabot 以外のアカウントが push すると、App の承認は消えます（ruleset `main` の `dismiss_stale_reviews_on_push`）。その push で CI が動くと、workflow は予約とラベルを外し、`needs-review` を付けます
+- Dependabot が rebase すると、CI とこの workflow がもう一度動き、新しい head に承認し直します
+- `triage` の job の最後に、開いている PR の本数が上限に近いかを確かめます（「同時に開く PR の上限」）
 
 CI が落ちた PR は、マージされずに開いたまま残ります。App の承認、予約、`automerge` ラベルも残ります。
 マージキューの CI で落ちた PR も、キューから外れて、開いたまま残ります。
@@ -203,21 +206,36 @@ CI が落ちた PR は、マージされずに開いたまま残ります。App 
 
 今の workflow で自動マージが実物で通るかは、まだ確かめていません。
 
+#### pull_request_target を使わない理由
+
+2026-12-14 の最初の形は、`pull_request_target` で動かしていました。
+入れたあと（#157）、`dependabot-merge` の実行は、全部 `startup_failure` で終わりました。
+実行のページには、「GitHub restricts `pull_request_target` on public repositories by default. To allow the event trigger, configure an Actions policy.」と出ます（[実行 49313002107](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/49313002107)）。
+GitHub の文書では、この既定のポリシーは 2026-12-02 から当てはめられています。
+許すには、リポジトリの Settings の Actions の Policies で、ポリシーを作る必要があります。
+この設定は変えず、2026-12-15 に起動を `workflow_run` に替えました。
+`workflow_run` では、PR の情報が workflow に渡りません。そのため、`dependabot/fetch-metadata` は使えず、判定を `dependabot_triage.py` に書きました。
+
 #### 作り替える前との違い
 
-2026-12-14 に、自動マージの仕組みを作り替えました。
+2026-12-14 から 12-15 に、自動マージの仕組みを作り替えました。
 前は、Python のスクリプト（`dependabot_merge.py`）が、開いている PR をまとめて見直していました。
 動くきっかけは、CI の完了、毎時の予約実行、手動の起動でした。CI が通ってから承認し、マージキューに入れる形でした。
-今は、PR ごとに workflow が動き、承認と予約を PR が出た時点で行います。CI の結果は GitHub が見ます。
+今は、PR の CI が動き出すたびに workflow が動き、CI の結果を待たずに承認と予約を行います。CI の結果は GitHub が見ます。
 
 作り替えで無くなった動きは、次のとおりです。
 
 - マージキューの CI で落ちた PR に `needs-review` を付け、人に回す処理です。前の仕組みでは、実物で確かめていました（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)）
 - 人に回すと決めた PR がマージキューに入っていたら、キューから外す処理です
 - 必須のチェックの結果を、スクリプトが自分で読む処理です。今は、ruleset の必須のチェックで GitHub が止めます
-- head を push したアカウントを、CI の実行の記録から確かめる処理です。今は `github.actor` で見ます
 
-残った動きは、`needs-review` ラベルと理由のコメント、`automerge` ラベル、変数 `AUTOMERGE_DEV_MINOR`、ロックファイルだけの確認、上限の確認です。
+変わった動きは、次のとおりです。
+
+- 署名の確かめ方です。前は、GitHub 自身の鍵の署名（`wasSignedByGitHub`）だけを通していました。今は、有効な署名（`verification.verified`）なら通します
+- head を push したアカウントの確かめ方です。前は、head の SHA で動いた CI の実行を API で引き、PR のブランチで絞っていました。今は、この workflow を起こした CI の実行の actor を見ます
+- 上限の確認の時機です。前は、workflow が動くたびに確かめていました。今は、Dependabot の PR の CI が動き出すたびに確かめます。PR が閉じたときは確かめません
+
+残った動きは、`needs-review` ラベルと理由のコメント、`automerge` ラベル、変数 `AUTOMERGE_DEV_MINOR`、ロックファイルだけの確認、セキュリティアップデートの種別の求め方です。
 
 #### App の役割
 
@@ -227,7 +245,7 @@ CI が落ちた PR は、マージされずに開いたまま残ります。App 
 - トークンは、GitHub 公式の action（`actions/create-github-app-token`）で作ります。action はコミットで固定しています（「GitHub Actions のバージョン」）
 - App の鍵は environment `automerge` の secret に置きます。この environment は main だけが使えるので、ほかのブランチの workflow からは鍵を読めません
 - App のトークンには、その job が使う権限だけを付けます（[GitHub の設定](docs/github-settings.md)の「鍵を使う workflow と job」）
-- 鍵を持つ `merge` の job は、`triage` の job の判定の結果だけを受け取ります。checkout はしません
+- 鍵を持つ `merge` の job は、`triage` の job の判定の結果（PR の番号と、対象かどうか）だけを受け取ります。checkout はしません
 - 「GitHub Actions による PR の承認」は無効にします。人が自分のブランチに workflow を足しても、自分の PR は承認できません
 
 ### レビューの依頼
@@ -303,7 +321,7 @@ CI が落ちた patch も、題名の形は自動でマージされる PR と同
 | `api` | API のテスト | 同上 |
 | `web` | 型チェックとテスト | setup-node が `.node-version` を読む |
 | `infra` | Terraform の書式、検証、テスト | `.github/scripts/versions.py show` が `infra/versions.tf` から読み、setup-terraform に渡す |
-| `automation` | 共通の部品（`.github/scripts/dependabot_pr.py`）、バージョンの同期、GitHub の設定のテストと、バージョンが揃っていることの確認 | テストは python3 の標準ライブラリだけで動く。just を動かすために、ほかの job と同じく setup-python と setup-uv を使う |
+| `automation` | 自動マージの判定（`.github/scripts/dependabot_triage.py`）、共通の部品（`.github/scripts/dependabot_pr.py`）、バージョンの同期、GitHub の設定のテストと、バージョンが揃っていることの確認 | テストは python3 の標準ライブラリだけで動く。just を動かすために、ほかの job と同じく setup-python と setup-uv を使う |
 | `image` | API のイメージのビルド | `api/build.sh` が `.python-version` と `uv.lock` から読み、ビルドの引数で渡す |
 
 `image` はテストを動かしません。依存を入れてイメージをビルドするだけです。ビルドしたイメージの起動は確かめません。

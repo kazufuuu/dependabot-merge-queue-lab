@@ -61,7 +61,7 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 
 | 更新 | 変わるファイル | 起きること | メンバーがすること |
 |---|---|---|---|
-| ライブラリの patch で、ロックファイルだけが変わる | ロックファイル（`uv.lock`、`api/uv.lock`、`web/package-lock.json`、`infra/.terraform.lock.hcl`） | PR が出た時点で `automerge` ラベルが付く。テストが通ると main に入る（作り替える前の仕組みでは、PR から 2〜3 分） | 何もしない |
+| ライブラリの patch で、ロックファイルだけが変わる | ロックファイル（`uv.lock`、`api/uv.lock`、`web/package-lock.json`、`infra/.terraform.lock.hcl`） | PR の CI が動き出した時点で `automerge` ラベルが付く。テストが通ると main に入る（作り替える前の仕組みでは、PR から 2〜3 分） | 何もしない |
 | ライブラリの patch で、テストが落ちた | ロックファイル | マージされず、`automerge` ラベルのまま開いて残る。ラベルもコメントも付かない | 一覧で見つけ、直すか閉じる（「テストが落ちた更新」の節） |
 | ライブラリの minor、major | 範囲の中ならロックファイルだけ。範囲を超えると、`pyproject.toml`、`package.json`、`infra/versions.tf` も変わる | `needs-review` ラベルが付く | レビューする |
 | Terraform 本体 | `infra/versions.tf`。Dependabot 用の Dockerfile も一緒に変わる | `needs-review` ラベルが付く。patch、minor、major の全部の PR が出る | レビューする |
@@ -243,8 +243,8 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 
 1. Dependabot が、週に 1 回、新しいバージョンを確かめて PR を出す。セキュリティアップデートは、待たずに出す。Python と Node のランタイムは、Dependabot ではなく `security-release` が、セキュリティアップデートだけを出す
 2. Dependabot 用の Dockerfile を上げる PR には、`version-sync` がコミットを足す。このコミットで、`.python-version` などのバージョンを書き換える
-3. `dependabot-merge` が、PR が開いたときと head が変わったときに、自動マージの条件を確かめる。満たす PR は、App が承認し、auto-merge を予約する。それ以外には `needs-review` ラベルと理由のコメントを付ける
-4. workflow の `ci` が、テストとイメージのビルドを動かす。3 と同時に動く
+3. workflow の `ci` が、テストとイメージのビルドを動かす
+4. `ci` が動き出すと、`dependabot-merge` が動き、自動マージの条件を確かめる。満たす PR は、App が承認し、auto-merge を予約する。CI の結果は待たない。それ以外には `needs-review` ラベルと理由のコメントを付ける
 5. CI が通ると、GitHub が予約済みの PR をマージキューに入れる。キューが最新の main と合わせて CI を動かし直し、通れば main に入れる。CI が落ちた PR は、マージされずに残る
 
 ### 部品と役割
@@ -254,8 +254,9 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | `.github/dependabot.yml` | 何を、いつ、どうまとめて更新するか |
 | `.github/CODEOWNERS` | すべてのファイルのコード所有者。レビューの依頼先になる |
 | `.github/workflows/ci.yml` | CI。テストと、本番のイメージのビルド |
-| `.github/workflows/dependabot-merge.yml` | 自動マージの条件の確認（`triage`）、承認と auto-merge の予約（`merge`）、上限の確認（`limit`）。種別は `dependabot/fetch-metadata` で読み、App のトークンは `actions/create-github-app-token` で作る |
-| `.github/scripts/dependabot_limit.py` | 開いている PR が上限に近づいたら、Issue で知らせる。`dependabot-merge` の `limit` の job が動かす |
+| `.github/workflows/dependabot-merge.yml` | Dependabot の PR で CI が動き出したときに動く（`workflow_run`）。自動マージの条件の確認と上限の確認（`triage`）、承認と auto-merge の予約（`merge`）。App のトークンは `actions/create-github-app-token` で作る |
+| `.github/scripts/dependabot_triage.py` | 自動マージの条件の判定。満たさない理由を 1 行ずつ出す |
+| `.github/scripts/dependabot_limit.py` | 開いている PR が上限に近づいたら、Issue で知らせる。`dependabot-merge` の `triage` の job の最後の step が動かす |
 | `.github/scripts/dependabot_pr.py` | ほかのスクリプトが使う共通の部品。Dependabot のメタデータと PR の読み取り、App のトークンの作成 |
 | `.github/workflows/version-sync.yml` と `.github/scripts/version_sync.py` | Dependabot 用の Dockerfile のバージョンを、`.python-version` などへ写す |
 | `.github/workflows/security-release.yml` と `.github/scripts/security_release.py` | Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。ランタイムの PR を出すのは、これだけ。Python と Node は別の PR。今の形で出た実例は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)（Node だけの 1 本） |
@@ -280,7 +281,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | 同時に開く PR の上限 | `.github/dependabot.yml` の `open-pull-requests-limit` |
 | まとめるライブラリ群 | `.github/dependabot.yml` の `groups` に、名前の並び（`patterns`）で足す。更新の種別ではまとめない |
 | 更新の対象 | `.github/dependabot.yml` に設定を足す。Python や Node のようなランタイムを足すときは、2 か所に足す。Dependabot 用の Dockerfile に `FROM` を、`.github/scripts/versions.py` に読み方を足す。出す更新の範囲（patch だけ、全部のバージョンを無視する、など）は、`ignore` で決める |
-| ロックファイルの種類 | `.github/workflows/dependabot-merge.yml` の `triage` の job にある、ロックファイルの名前の正規表現に足す |
+| ロックファイルの種類 | `.github/scripts/dependabot_triage.py` の `LOCKFILES` に足す |
 | イメージの種類（`slim` を別の種類に替える） | `.github/scripts/policy.json` の `image_variants` を書き換える。Dependabot 用の Dockerfile の `FROM` のタグも、同じ種類に書き換える。本番のイメージのビルドは、同じ設定から種類を取るので、書き換えは要らない。設定と `FROM` が食い違うと、CI の `automation` が落ちる。`slim` 以外の種類で Dependabot が PR を出すところは、確かめていない |
 
 `uv run just settings-apply` は、`.github/repo-settings/settings.py` を呼びます。組織の所有者で、リポジトリの管理者でもある人が動かします。
@@ -305,7 +306,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 
 ### 調べ方
 
-最初に、`dependabot-merge` の workflow の実行ログを見ます。実行は PR のイベントごとに分かれます。`triage` の job のログに、判定と理由が出ます。
+最初に、`dependabot-merge` の workflow の実行ログを見ます。実行は、Dependabot の PR で CI が動き出すたびに 1 つできます。`triage` の job のログに、PR の番号と、判定と理由が出ます。
 PR に人が回った理由は、その PR のコメントにも書いてあります。
 
 次の表は検証で実際に当たった詰まり方です。

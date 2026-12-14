@@ -233,7 +233,7 @@ secret は値をファイルに置けないので、名前だけを比べます�
 |---|---|---|---|
 | `required_approving_review_count` | `1` | `1` | 承認 1 件を求める。App の承認でも数に入る |
 | `require_last_push_approval` | `true` | `false` | 最後の push のあとの承認を求める。push した人の承認は数えない |
-| `dismiss_stale_reviews_on_push` | `true` | `false` | push で古い承認を取り消す。App は PR が出た時点で承認するので、そのあと誰かが push すると、App の承認が消える |
+| `dismiss_stale_reviews_on_push` | `true` | `false` | push で古い承認を取り消す。App は CI の結果を待たずに承認するので、そのあと誰かが push すると、App の承認が消える |
 | `required_review_thread_resolution` | `true` | `false` | 未解決のスレッドが残る PR を通さない |
 | `require_code_owner_review` | `false` | `true` | コード所有者のレビューは `owners` で求める |
 | `allowed_merge_methods` | `["squash"]` | `["squash"]` | squash だけを許す |
@@ -364,9 +364,10 @@ App の ID とインストールの ID は秘密ではありませんが、リ�
 
 App の名前は `kazufuuu-dependabot-automerge` ですが、Dependabot の PR のためだけには使いません。`security-release` は、App で PR を出します。
 承認する PR を Dependabot の PR に絞るのは、App の設定ではありません。`dependabot-merge` の workflow が確かめます。
-`triage` の job は、PR の作者が Dependabot のときだけ動きます（job の `if`）。コミットが Dependabot の署名つきかは、`dependabot/fetch-metadata` が確かめます。
-`security-release` が出す PR は、作者が App なので、`triage` の job が動きません。自動マージされず、人が判断します。
-App の説明（`description`）は「CI の通った patch の更新を承認し、マージキューに入れる」です。今の動き（PR が出た時点で承認し、auto-merge を予約する）と合わず、PR を出す役割にも触れていません。
+`triage` の job は、Dependabot のブランチ（`dependabot/` で始まる）で CI が動いたときだけ動きます（job の `if`）。
+PR の作者が Dependabot か、コミットが Dependabot の署名つきかは、`.github/scripts/dependabot_triage.py` と、その手前の PR の検索が確かめます。
+`security-release` が出す PR は、ブランチが `security-release/` で始まり、作者が App なので、`triage` の job が動きません。自動マージされず、人が判断します。
+App の説明（`description`）は「CI の通った patch の更新を承認し、マージキューに入れる」です。今の動き（CI の結果を待たずに承認し、auto-merge を予約する）と合わず、PR を出す役割にも触れていません。
 説明は App の設定画面でしか変えられず、直していません（「読めない設定と比べていない設定」）。
 
 トークンに付ける権限は、次の場所に書いてあります。`dependabot-merge.yml` の `merge` の job では、action の引数 `permission-contents` と `permission-pull-requests` です。スクリプトでは、`version_sync.py` の `PUSH_PERMISSIONS` と `security_release.py` の `OPEN_PERMISSIONS` です。
