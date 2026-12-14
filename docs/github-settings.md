@@ -44,7 +44,7 @@ App が公開でないこと、App の Webhook が無効なこと、App のイ�
 | `create-app.py` | App を作るスクリプト（`uv run just settings-create-app <owner>/<repo>`）。権限などは `settings.json` の `app` から読む |
 | `test_settings.py` | `settings.py` と `create-app.py` と宣言のファイルのテスト |
 
-App の名前は、振り分けの設定 `.github/scripts/policy.json` の `app` にもあります。
+App の名前は、スクリプトの設定 `.github/scripts/policy.json` の `app` にもあります。
 テストが、`settings.json` の `app.slug` と `ruleset-owners.json` の `app` と同じであることを確かめます。
 
 ## plan と apply
@@ -95,7 +95,7 @@ apply は、次の順と決まりで反映します。
 |---|---|---|---|
 | `allow_squash_merge` | `true` | マージキューの `merge_method` が `SQUASH` なので、squash を許しておく | apply |
 | `allow_merge_commit`、`allow_rebase_merge` | `false` | main の履歴を 1 PR 1 コミットに保つ | apply |
-| `allow_auto_merge` | `true` | App が PR をマージキューに入れるときに使う。切ると自動マージが止まる | apply |
+| `allow_auto_merge` | `true` | App が auto-merge を予約するときに使う。CI が通ると、GitHub が PR をマージキューに入れる。切ると自動マージが止まる | apply |
 | `delete_branch_on_merge` | `true` | マージした PR のブランチを消し、古いブランチが溜まらないようにする | apply |
 | `allow_update_branch` | `false` | PR の画面の Update branch を出さない。キューが最新の main で CI を回すので要らない | apply |
 | `squash_merge_commit_title`、`squash_merge_commit_message` | `COMMIT_OR_PR_TITLE`、`COMMIT_MESSAGES` | squash のコミットに、PR のコミットのメッセージを残す。main の履歴で更新の中身が分かる | apply |
@@ -210,7 +210,7 @@ secret は値をファイルに置けないので、名前だけを比べます�
 ### ラベル
 
 宣言の場所は `settings.json` の `labels` で、扱いは apply です。
-振り分けが使うのは `automerge` と `needs-review` です。`dependencies` などは、Dependabot が PR に付けます。
+`dependabot-merge` の workflow が使うのは `automerge` と `needs-review` です。`dependencies` などは、Dependabot が PR に付けます。
 セキュリティアップデートの PR を出す job も、`dependencies` と `needs-review` を付けます。
 宣言に無いラベルは、apply が消します。
 
@@ -233,7 +233,7 @@ secret は値をファイルに置けないので、名前だけを比べます�
 |---|---|---|---|
 | `required_approving_review_count` | `1` | `1` | 承認 1 件を求める。App の承認でも数に入る |
 | `require_last_push_approval` | `true` | `false` | 最後の push のあとの承認を求める。push した人の承認は数えない |
-| `dismiss_stale_reviews_on_push` | `true` | `false` | push で古い承認を取り消す |
+| `dismiss_stale_reviews_on_push` | `true` | `false` | push で古い承認を取り消す。App は PR が出た時点で承認するので、そのあと誰かが push すると、App の承認が消える |
 | `required_review_thread_resolution` | `true` | `false` | 未解決のスレッドが残る PR を通さない |
 | `require_code_owner_review` | `false` | `true` | コード所有者のレビューは `owners` で求める |
 | `allowed_merge_methods` | `["squash"]` | `["squash"]` | squash だけを許す |
@@ -242,7 +242,7 @@ secret は値をファイルに置けないので、名前だけを比べます�
 | `require_extra_approval_for_unattributed_changes` | `true` | `true` | Copilot が人に紐づかない形で開いた PR に、承認を 1 件多く求める（公開プレビュー） |
 
 `owners` が App を免除するのは、App がコード所有者になれないためです。
-App が通す PR を、ロックファイルだけを変える Dependabot の PR に絞るのは、`.github/scripts/dependabot_merge.py` の振り分けです。ruleset はこの絞り込みを強制しません。
+App が通す PR を、ロックファイルだけを変える Dependabot の PR に絞るのは、`.github/workflows/dependabot-merge.yml` の `triage` の job です。ruleset はこの絞り込みを強制しません。
 App の名前は、ファイルには `app` として書きます。plan と apply が、名前を App の ID に置き換えます。
 
 人が 1 人だけの組織で人の PR を main に入れるときは、ruleset を一時的に緩めます。
@@ -317,8 +317,8 @@ plan は、App の権限とインストールの権限を別々に比べます�
 
 | 権限 | 使う操作 | その権限でできてしまうこと |
 |---|---|---|
-| `pull_requests: write` | PR の承認。PR へのラベル `automerge` の付与。マージキューへの投入（auto-merge の有効化）。セキュリティアップデートの PR の作成 | どの PR でも承認、ラベル、コメント、閉じることができる。承認は `main` の承認 1 件に数えられる |
-| `contents: write` | マージキューへの投入。PR のブランチへ、バージョンを写すコミットを足す。セキュリティアップデートのブランチを作る | main 以外のブランチを作り、書き換え、消せる。Release を作れる |
+| `pull_requests: write` | PR の承認。PR へのラベル `automerge` の付与と `needs-review` の除去。auto-merge の予約。セキュリティアップデートの PR の作成 | どの PR でも承認、ラベル、コメント、閉じることができる。承認は `main` の承認 1 件に数えられる |
+| `contents: write` | auto-merge の予約。PR のブランチへ、バージョンを写すコミットを足す。セキュリティアップデートのブランチを作る | main 以外のブランチを作り、書き換え、消せる。Release を作れる |
 | `metadata: read` | GitHub が全部の App に付ける読み取りの権限 | リポジトリの基本の情報（名前や説明、タグ、トピック、コラボレーターなど）を読める。ファイルの中身、PR、secrets は読めない |
 
 `metadata: read` で読める API は、[GitHub App に必要な権限の一覧](https://docs.github.com/en/rest/authentication/permissions-required-for-github-apps)の「Metadata」の節にあります。
@@ -330,11 +330,11 @@ plan は、App の権限とインストールの権限を別々に比べます�
 - タグの作成、更新、削除は、ruleset `tags` が止めます。免除されるのは、リポジトリの管理者の役だけです
 - workflow のファイルは、`workflows` の権限が無いので、App では変えられません
 - 鍵は environment `automerge` に置き、main の workflow だけが読めます。人が main の workflow を変えるには、コード所有者のレビューが要ります
-- App のトークンは、作るたびに、このリポジトリだけに絞ります（`.github/scripts/dependabot_merge.py` の `app_token`）
+- App のトークンは、作るたびに、このリポジトリだけに絞ります。`dependabot-merge` では `actions/create-github-app-token` の既定の動きで、ほかでは `.github/scripts/dependabot_pr.py` の `app_token` で絞ります
 - トークンに付ける権限も、job ごとに、使う分だけに絞ります（「鍵を使う workflow と job」の表）
 
 App は ruleset `owners` で免除されています。
-そのため、鍵を使える人は、コード所有者のレビューなしで PR をキューに入れられます。
+そのため、鍵を使える人は、コード所有者のレビューなしで PR をキューに入れられます。auto-merge の予約でも同じです。
 鍵を main の workflow だけに閉じ込めるのは、このためです。
 
 ### 鍵の置き場所と ID
@@ -354,25 +354,29 @@ App の ID とインストールの ID は秘密ではありませんが、リ�
 ### 鍵を使う workflow と job
 
 3 つの job が鍵を使います。どれも `environment: automerge` を指定し、main の workflow として動きます。
+`dependabot-merge` の `merge` は、GitHub 公式の action（`actions/create-github-app-token`）に鍵を渡してトークンを作ります。ほかの 2 つは、リポジトリの中のスクリプトで作ります。
 
 | workflow | job | App のトークンでする操作 | トークンに付ける権限 |
 |---|---|---|---|
-| `.github/workflows/dependabot-merge.yml` | `merge` | 振り分けを通った PR を承認し、ラベル `automerge` を付け、マージキューに入れる | `contents: write`、`pull_requests: write`、`metadata: read` |
+| `.github/workflows/dependabot-merge.yml` | `merge` | `triage` の job が条件を確かめた PR を承認し、ラベル `automerge` を付け、auto-merge を予約する | `contents: write`、`pull_requests: write`、`metadata: read` |
 | `.github/workflows/version-sync.yml` | `push` | Dependabot の PR のブランチに、バージョンを写したファイルのコミットを足す | `contents: write`、`metadata: read` |
 | `.github/workflows/security-release.yml` | `open` | Python と Node のセキュリティアップデートのブランチを作り、PR を出し、ラベルを付ける | `contents: write`、`pull_requests: write`、`metadata: read` |
 
 App の名前は `kazufuuu-dependabot-automerge` ですが、Dependabot の PR のためだけには使いません。`security-release` は、App で PR を出します。
-承認する PR を Dependabot の PR に絞るのは、App の設定ではありません。`dependabot_merge.py` が確かめます。
-`read_pull_request` は PR の作者が Dependabot かを、`classify` はコミットが Dependabot の署名つきかを確かめます。
-`security-release` が出す PR は、作者が App なので、`read_pull_request` で対象から外れます。自動マージされず、人が判断します。
-App の説明（`description`）は「CI の通った patch の更新を承認し、マージキューに入れる」です。PR を出す役割には触れていません。
+承認する PR を Dependabot の PR に絞るのは、App の設定ではありません。`dependabot-merge` の workflow が確かめます。
+`triage` の job は、PR の作者が Dependabot のときだけ動きます（job の `if`）。コミットが Dependabot の署名つきかは、`dependabot/fetch-metadata` が確かめます。
+`security-release` が出す PR は、作者が App なので、`triage` の job が動きません。自動マージされず、人が判断します。
+App の説明（`description`）は「CI の通った patch の更新を承認し、マージキューに入れる」です。今の動き（PR が出た時点で承認し、auto-merge を予約する）と合わず、PR を出す役割にも触れていません。
 説明は App の設定画面でしか変えられず、直していません（「読めない設定と比べていない設定」）。
 
-トークンに付ける権限は、スクリプトに書いてあります（`dependabot_merge.py` の `MERGE_PERMISSIONS`、`version_sync.py` の `PUSH_PERMISSIONS`、`security_release.py` の `OPEN_PERMISSIONS`）。
+トークンに付ける権限は、次の場所に書いてあります。`dependabot-merge.yml` の `merge` の job では、action の引数 `permission-contents` と `permission-pull-requests` です。スクリプトでは、`version_sync.py` の `PUSH_PERMISSIONS` と `security_release.py` の `OPEN_PERMISSIONS` です。
 トークンを作るときに、この権限をインストールのトークンの API（`access_tokens`）に渡します。
-App が持たない権限は頼めません。単体テストで、どの組も `app.permissions` の範囲に収まることを確かめています。
-この権限で、3 つの job が実物で動きました（2026-12-11、JST）。`merge` は [PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131) を承認してマージキューに入れました。`push` は [PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102) と、それを置き換えた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) にコミットを足し、`open` は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) を出しました。
-`merge` に `contents: write` を付けるのは、マージキューに入れる操作が、マージする権限を求めると見込んでいるためです。権限を外して試してはいません。
+App が持たない権限は頼めません。スクリプトの 2 つの組は、`app.permissions` の範囲に収まることを単体テストで確かめています。workflow に書いた `merge` の権限は、単体テストでは確かめていません。
+この権限で、3 つの job が実物で動きました（2026-12-11、JST）。
+`merge` は、作り替える前の仕組みで、[PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131) を承認してマージキューに入れました。
+`push` は [PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102) と、それを置き換えた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) にコミットを足し、`open` は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) を出しました。
+今の `merge` の job は、まだ実物で動かしていません。
+`merge` に `contents: write` を付けるのは、auto-merge の予約が、マージする権限を求めると見込んでいるためです。権限を外して試してはいません。
 `version-sync` の `push` は PR に触らないので、`pull_requests` を付けません。
 
 どの job も、PR の中身を checkout しません。main のファイルと、同じ workflow で先に動く、鍵を持たない job が渡した値だけを使います。

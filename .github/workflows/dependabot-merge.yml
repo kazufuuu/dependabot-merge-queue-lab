@@ -41,6 +41,8 @@ jobs:
     steps:
       - id: meta
         if: github.actor == 'dependabot[bot]'
+        # 署名やメタデータを確かめられないと、この step は失敗する。そのときも次の step で人に回す。
+        continue-on-error: true
         uses: dependabot/fetch-metadata@v3.1.0
       - name: 自動マージの条件を確かめる
         id: decide

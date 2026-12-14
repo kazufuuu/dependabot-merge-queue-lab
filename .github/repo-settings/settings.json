@@ -70,7 +70,7 @@
     },
     "automerge": {
       "color": "0e8a16",
-      "description": "必須のチェックが通り、自動でマージキューに入れた"
+      "description": "自動マージの条件を満たし、auto-merge を予約した"
     },
     "bug": {
       "color": "d73a4a",
