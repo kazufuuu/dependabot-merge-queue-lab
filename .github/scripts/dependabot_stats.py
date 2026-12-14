@@ -12,7 +12,7 @@ import subprocess
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from dependabot_merge import DEV, LABEL_AUTO, MINOR, PATCH, parse_updated_dependencies
+from dependabot_pr import DEV, LABEL_AUTO, MINOR, PATCH, parse_updated_dependencies
 
 FIELDS = "number,title,state,createdAt,mergedAt,mergedBy,labels,reviews,commits,headRefName"
 

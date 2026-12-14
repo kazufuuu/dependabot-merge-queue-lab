@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 import versions
-from dependabot_merge import DEPENDABOT_COMMITTER, app_token, fetch_pull_requests, gh, load_policy
+from dependabot_pr import DEPENDABOT_COMMITTER, app_token, fetch_pull_requests, gh, load_policy
 
 WORKTREE = Path("pr")
 
