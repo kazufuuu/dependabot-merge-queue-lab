@@ -12,7 +12,7 @@
 # 例外は github-actions。人が判断するので、patch、minor、major を 1 本にまとめる。
 # セキュリティアップデートはグループに入れない。cooldown もかからず、依存ごとにすぐ出る。
 # 自動マージの条件は .github/scripts/dependabot_triage.py にある。所有者のレビューの決まりは .github/repo-settings/ にある。
-# マージは GitHub の auto-merge（gh pr merge --auto）に任せる。CI が通ると、GitHub がマージキューに入れる。
+# マージは GitHub の auto-merge（gh pr merge --auto）に任せる。CI が通ると、GitHub がマージキューに入れる。 承認は、PR が出た時点で付く。
 version: 2
 
 updates:
