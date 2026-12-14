@@ -142,7 +142,7 @@ workflow はグループの名前を見ません。種別と依存の種類は�
 | 測ったもの | 数字 |
 |---|---|
 | 同時に開いている Dependabot の PR | 14 本（uv の直下 3、`/api` 3、npm 3、Terraform 1、Dependabot 用の Dockerfile 3、Actions 1）。2026-11-15 の終わりの時点 |
-| 自動でマージされた PR | 実物で確かめた例は、どれも自動マージを作り替える前の仕組みのもの。仕組みのファイルを `.github` の下へ移す前の #85、#87、#93 など、移したあとの [#108](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/108)、[#109](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/109)、[#129](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/129)、[#131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131)。Dependabot の push からマージまで 2〜4 分。今の仕組みでは未確認。累計の本数は、手で書くと古くなるので `dependabot-stats` の出力（週 1 回）で見る |
+| 自動でマージされた PR | 今の仕組みで実物で確かめた例は [#162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)（PR から約 2 分）。作り替える前の仕組みの例は、仕組みのファイルを `.github` の下へ移す前の #85、#87、#93 など、移したあとの [#108](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/108)、[#109](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/109)、[#129](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/129)、[#131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131)。Dependabot の push からマージまで 2〜4 分。累計の本数は、手で書くと古くなるので `dependabot-stats` の出力（週 1 回）で見る |
 | CI の回数 | PR 1 本につき 1 回。自動でマージされる PR は、マージキューの CI が 1 回と、main に入ったあとの CI が 1 回加わる（作り替える前の PR #79 では、合わせて 3 回）。バージョンの同期がコミットを足す PR は、もう 1 回 |
 | 同じロックファイルを変える PR どうしの衝突 | 起きなかった。`uv.lock` を変える PR が 4 本開いた状態で 1 本が入っても、残りは作り直されず、CI も走り直さなかった |
 
@@ -204,7 +204,44 @@ CI が落ちた PR は、マージされずに開いたまま残ります。App 
 どちらにも、workflow は `needs-review` を付けません。`automerge` ラベルのまま開いている PR を、一覧で見つけます（「見落とさないための一覧」）。
 キューの CI はキューが作るブランチで動きます。そのため、キューで落ちても、PR の head のチェックは成功のまま残ります（作り替える前の仕組みの [PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135) で見た）。
 
-今の workflow で自動マージが実物で通るかは、まだ確かめていません。
+#### 実物での確認
+
+今の workflow で、自動マージが実物で通りました（[PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)。uv を 0.13.12 から 0.13.13 に上げる patch で、変わったのは `uv.lock` だけ）。
+時刻は JST で、2026-12-15 です。
+
+| 時刻 | 起きたこと |
+|---|---|
+| 00:20:47 | Dependabot が PR を出す |
+| 00:20:57 | `dependabot-merge` の実行が始まる（[実行 49320450194](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/49320450194)）。`triage` が「#162: 自動マージの対象です」と判定する |
+| 00:21:18 | App が承認し、`automerge` ラベルと auto-merge の予約を付ける |
+| 00:21:59 | CI が通り、マージキューの CI（merge_group）が始まる（[実行 49320669289](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/49320669289)） |
+| 00:22:52 | App の名前でマージされる。PR が出てから約 2 分 |
+
+この PR で、次の 3 つを確かめました。
+
+- `workflow_run`（`requested`）で起きた実行から、environment `automerge` の鍵を読めました
+- `actions/create-github-app-token` の `client-id` に、App ID の変数を渡して、トークンを作れました
+- CI の前に承認と予約をしておくと、CI が通ったあとに GitHub がキューに入れ、merge_group の CI が動いてマージされました
+
+人に回る側では、[実行 49318063976](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/49318063976) が、vitest のグループの [PR #77](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/77) を判定しました。
+理由は「@vitest/coverage-v8: minor は人が見ます」と「vitest: minor は人が見ます」です。同じ実行で、上限の確認も動きました（「uv /: 開いている PR 3 本、上限 10 本」）。
+#77 には前から `needs-review` が付いていたので、ラベルとコメントを新しく付ける動きは確かめていません。
+
+まだ確かめていないことは、次の 4 つです。
+
+- 実物のセキュリティアップデートが自動でマージされること
+- マージキューの CI で落ちた PR が、`automerge` ラベルのまま残ること
+- Dependabot 以外が push したときに、予約が外れること
+- `needs-review` ラベルと理由のコメントを新しく付けること
+
+#### PR を出させた手口
+
+この確認のために、Dependabot に patch の PR を出させました。
+先に、[PR #159](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/159) で main の ruff のロックを 0.17.5 に下げました。
+Dependabot は「Pull request #135 already exists for ruff with latest version 0.17.6」とログに出し、PR を出しませんでした（[実行 49317776367](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/49317776367)）。
+#135 は閉じた PR です。閉じた PR と同じバージョンを出し直さない動き（「閉じた PR と同じバージョンの扱い」）と合います。
+次に、[PR #161](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/161) で uv のロックを 0.13.12 に下げると、#162 が出ました。
+main の `uv.lock` の ruff は、今も 0.17.5 のままです。ruff 0.17.7（2026-12-10 公開）が cooldown を過ぎれば、次の Dependabot の実行で PR が出る見込みです。
 
 #### pull_request_target を使わない理由
 
@@ -280,7 +317,7 @@ GitHub の受信箱では、PR 1 本が通知 1 件にまとまります。こ�
 | CODEOWNERS のコード所有者 | レビューの依頼（`review_requested`） | 同じ。コード所有者が複数なら、全員に届く |
 
 週に最大 17 件は設定から出した上限です。ロックファイルだけが変わりうる依存の数（uv の直下 7、`/api` 4、npm 4、Terraform 2）で、全部に patch の更新が出た週の数です。
-自動でマージされた実物の例は、[PR #108](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/108) と [PR #109](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/109)（ruff の patch）、[PR #129](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/129)（uv の patch。コード所有者を個人にしたあと）、[PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131)（uv の patch。App のトークンを job ごとの権限で作るようにしたあと）です。どれも作り替える前の仕組みで、App が承認し、merge_group の CI が通ってマージされました。PR から約 3〜4 分です。今の仕組みでは、まだ確かめていません。累計の本数は、手で書くと古くなるので、`dependabot-stats` の出力で見ます。メールの通数は確かめていません。
+自動でマージされた実物の例は、[PR #108](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/108) と [PR #109](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/109)（ruff の patch）、[PR #129](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/129)（uv の patch。コード所有者を個人にしたあと）、[PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131)（uv の patch。App のトークンを job ごとの権限で作るようにしたあと）です。どれも作り替える前の仕組みで、App が承認し、merge_group の CI が通ってマージされました。PR から約 3〜4 分です。今の仕組みでは、[PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)（uv の patch）が、PR から約 2 分でマージされました（「実物での確認」）。累計の本数は、手で書くと古くなるので、`dependabot-stats` の出力で見ます。メールの通数は確かめていません。
 
 #### 無視するための設定
 
@@ -302,7 +339,7 @@ GitHub の受信箱は、題名やラベルで絞り込めず、除外の条件�
 通知を片づけた人は、人が判断する PR を、次の一覧で確かめてください。
 
 自分にレビューが依頼されている PR は、`https://github.com/pulls/review-requested` で見られます。このリポジトリの、人が判断する PR は、PR の一覧を `is:open label:needs-review` で絞り込むと見られます。この 2 つは実物で確かめました。
-CI やマージキューで落ちた patch の PR は、`is:open label:automerge` で見られます。ふつうは数分でマージされるので、開いたまま残っていれば、どこかで落ちています。この絞り込みは、今の仕組みではまだ実物で確かめていません。
+CI やマージキューで落ちた patch の PR は、`is:open label:automerge` で見られます。ふつうは数分でマージされるので、開いたまま残っていれば、どこかで落ちています。落ちた PR がこの絞り込みに残ることは、まだ実物で確かめていません。
 
 CI が落ちた patch も、題名の形は自動でマージされる PR と同じです。通知では区別できないので、一覧で確かめます。
 

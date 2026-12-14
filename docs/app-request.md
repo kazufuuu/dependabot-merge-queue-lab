@@ -4,7 +4,8 @@
 開発の文脈を知らなくても読めるように書いています。作業の手順は [github-app.md](github-app.md) にあります。
 
 この文書の実例は、検証用の組織 `kazufuuu` のリポジトリ `dependabot-merge-queue-lab` で、2026-11-14 から 12-11（JST）に確かめたものです。
-2026-12-14 から 12-15 に、自動マージの仕組みを作り替えました（README の「自動マージの workflow」）。PR 番号や実行の URL の付いた実例は、作り替える前の仕組みのものです。作り替えたあとの仕組みは、まだ実物で確かめていません。
+2026-12-14 から 12-15 に、自動マージの仕組みを作り替えました（README の「自動マージの workflow」）。PR 番号や実行の URL の付いた実例は、ことわりの無いかぎり、作り替える前の仕組みのものです。
+作り替えたあとの仕組みでも、自動マージが実物で通りました（[PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)。2026-12-15）。README の「実物での確認」に経過があります。
 
 ## 依頼の要点
 
@@ -82,7 +83,7 @@ App の用途は 3 つです。1 つ目は、条件を満たした PR の承認�
 
 この 2 つで足りることは、作り替える前の仕組みで、実物で確かめました。承認とマージは [PR #12](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/12) と [PR #34](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/34)、バージョンを写すコミットは [PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)、PR の作成は [PR #58](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/58) で、この権限だけの App が行っています。
 トークンは、job ごとに要る権限だけに絞って作ります（[github-settings.md](github-settings.md) の「鍵を使う workflow と job」）。絞ったあとも、3 つの操作が実物で通りました（2026-12-11、JST）。承認とマージは [PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131)、バージョンを写すコミットは [PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102)（のちに [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) に置き換わり、#134 にも同じ内容のコミットが足された）、PR の作成は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) です。
-今の `merge` の job が、この権限で承認と auto-merge の予約をできるかは、まだ確かめていません。
+今の `merge` の job も、この権限で承認と auto-merge の予約ができました（[PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)、[実行 49320450194](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/49320450194)）。
 Webhook は使いません。App は外部のサーバーを持たず、通知も受け取りません。
 
 ## 範囲
@@ -181,7 +182,7 @@ PR については、`triage` の job が出した結果（PR の番号と `auto
 
 | 表の行 | 今の仕組みでの見込み |
 |---|---|
-| 1 行目と 2 行目（鍵を読む、`GITHUB_TOKEN` で承認する） | 変わらない。environment と Actions の設定で決まり、判定の作りに依らない |
+| 1 行目と 2 行目（鍵を読む、`GITHUB_TOKEN` で承認する） | 変わらない。environment と Actions の設定で決まり、判定の作りに依らない。main の `workflow_run` の実行からは鍵を読めた（[PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)） |
 | 3 行目から 6 行目（人のコミット、偽の作者、API で作るコミット、人の push し直し） | 対象から外れる見込み。コミットの数、署名の確認（`verification.verified`）、CI の実行の actor のどれかで外れる。コメントの文はほぼ同じ |
 | 7 行目（CI が落ちる patch） | 変わる。App は CI の結果を待たずに承認し、auto-merge を予約する。CI が落ちるとマージされない。`needs-review` は付かず、`automerge` ラベルのまま残る |
 | 8 行目（ロックファイル以外も変わるセキュリティアップデート） | 対象から外れ、`needs-review` が付く見込み |
@@ -234,7 +235,7 @@ App の前の承認は、ruleset `main` の `dismiss_stale_reviews_on_push` で�
 | 鍵の作り直し | 担当者の交代のときと、漏れの疑いがあるときに行う。定期の周期は情報システム部門のほかの鍵の決まりに合わせる。この鍵には期限が無く、周期を決める技術上の根拠は無い。手順は github-app.md の「鍵の作り直し」 | 試していない |
 | 一時的に止める | リポジトリの workflow `dependabot-merge` を無効にする。または secret を消す。workflow の無効化は、書き込み権限のある人ができる。予約済みの PR は、CI が通るとマージされるので、`gh pr merge <番号> --disable-auto` で予約を外す | workflow の無効化と再開は、作り替える前の workflow で行った。無効の間、workflow は起動しなかった。予約を外す操作と、secret を消す方法は試していない |
 | 完全に外す | 組織の設定で App を Uninstall し、environment の変数と secret を消す | 試していない |
-| 記録の追い方 | PR の画面に、App の承認、`automerge` ラベル、auto-merge の予約、キューへの投入、マージが、時刻と操作したアカウントつきで残る。判定の理由は workflow `dependabot-merge` の `triage` の job のログに残る | 作り替える前の仕組みで試した。「悪用への備え」の表の各 PR の経過がその例。今の仕組みでは未確認 |
+| 記録の追い方 | PR の画面に、App の承認、`automerge` ラベル、auto-merge の予約、キューへの投入、マージが、時刻と操作したアカウントつきで残る。判定の理由は workflow `dependabot-merge` の `triage` の job のログに残る | 試した。作り替える前の仕組みでは、「悪用への備え」の表の各 PR の経過がその例。今の仕組みでは [PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162) の経過と、[実行 49320450194](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/49320450194) のログ |
 | 組織の監査ログ | App の作成、install、ruleset の変更が残るはず | 見ていない。検証用の組織は Free プランで、監査ログの API は 404 を返した。画面は確かめていない |
 
 ## 鍵が漏れたときにできること
@@ -243,7 +244,7 @@ App の前の承認は、ruleset `main` の `dismiss_stale_reviews_on_push` で�
 
 | できること | 止めるもの | 確かめたか |
 |---|---|---|
-| PR の承認 | App が出した PR を App 自身は承認できない。ほかの PR は、App が承認してマージキューに入れると、コード所有者のレビューなしで通る | 鍵が漏れた場合の再現は、コード所有者を個人にしてからは試していない。ふつうの自動マージは、コード所有者を個人にしたあとも通った（[PR #129](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/129)） |
+| PR の承認 | App が出した PR を App 自身は承認できない。ほかの PR は、App が承認してマージキューに入れると、コード所有者のレビューなしで通る | 鍵が漏れた場合の再現は、コード所有者を個人にしてからは試していない。ふつうの自動マージは、コード所有者を個人にしたあとも通った（[PR #129](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/129)。今の仕組みでは [PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)） |
 | main へのマージ | ruleset `main`。PR、承認、CI、マージキューを通す必要がある | CI が落ちた PR は、マージキューにも直接のマージにも拒否された（[実行 43676254642](https://github.com/kazufuuu/dependabot-merge-queue-lab/actions/runs/43676254642)） |
 | main への直接の push、main の削除 | ruleset `main`。免除する相手は登録していない | 人のアカウントで、push が拒否されることを確かめた。App では試していない |
 | main 以外のブランチへの push、作成、削除 | 止めない | 試していない |
