@@ -3,33 +3,31 @@ name: dependabot-merge
 # Dependabot の PR を、自動でマージするものと人が見るものに分ける。
 # 自動マージは、GitHub の auto-merge（gh pr merge --auto）に任せる。CI が通ると、GitHub が PR をマージキューに入れる。
 # CI が落ちた PR は、マージされずに残る。Dependabot が rebase すると、もう一度ここが動き、承認し直す。
+# 自動マージの条件は .github/scripts/dependabot_triage.py にある。
 #
-# 自動マージの条件（すべて満たすこと）
-# - PR の作成者が Dependabot で、最初のコミットが Dependabot の署名つき（dependabot/fetch-metadata が確かめる）
-# - その head を push したのが Dependabot で、コミットが 1 つだけ
-# - PR の base が、リポジトリの既定のブランチである
-# - 変わったファイルがロックファイルだけ
-# - 更新の種別がすべて patch（変数 AUTOMERGE_DEV_MINOR が true なら、開発用の依存の minor も）
-# セキュリティアップデートも、同じ条件で扱う。種別は、fetch-metadata が「from 旧 to 新」のバージョンから求める。
-#
-# pull_request_target は、base（main）の workflow で動く。PR の中身は checkout しない。
+# Dependabot の PR で ci が動き出したときに動く。workflow_run は main の workflow で動くので、PR の中身に書き換えられない。
+# PR の中身は checkout しない。公開リポジトリの pull_request_target は、GitHub が既定で止めている。
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, closed]
+  workflow_run:
+    workflows: [ci]
+    types: [requested]
 
 permissions: {}
 
 concurrency:
-  group: dependabot-merge-${{ github.event.pull_request.number }}
+  group: dependabot-merge-${{ github.event.workflow_run.head_branch }}
   cancel-in-progress: false
 
 env:
-  PR: ${{ github.event.pull_request.number }}
+  HEAD: ${{ github.event.workflow_run.head_sha }}
 
 jobs:
   # 条件を確かめる。満たさない PR には、needs-review ラベルと理由のコメントを付ける。レビューの依頼は CODEOWNERS が付ける。
   triage:
-    if: github.event.action != 'closed' && github.event.pull_request.user.login == 'dependabot[bot]'
+    if: >-
+      github.event.workflow_run.event == 'pull_request'
+      && startsWith(github.event.workflow_run.head_branch, 'dependabot/')
+      && github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -37,60 +35,51 @@ jobs:
       pull-requests: write
       issues: write
     outputs:
+      pr: ${{ steps.decide.outputs.pr }}
       auto: ${{ steps.decide.outputs.auto }}
     steps:
-      - id: meta
-        if: github.actor == 'dependabot[bot]'
-        # 署名やメタデータを確かめられないと、この step は失敗する。そのときも次の step で人に回す。
-        continue-on-error: true
-        uses: dependabot/fetch-metadata@v3.1.0
+      - uses: actions/checkout@v6.0.3
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
       - name: 自動マージの条件を確かめる
         id: decide
         env:
           GH_TOKEN: ${{ github.token }}
-          ACTOR: ${{ github.actor }}
-          BASE: ${{ github.event.pull_request.base.ref }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          COMMITS: ${{ github.event.pull_request.commits }}
-          DEPS: ${{ steps.meta.outputs.updated-dependencies-json }}
-          DEV_MINOR: ${{ vars.AUTOMERGE_DEV_MINOR }}
-          LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'needs-review') }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          ACTOR: ${{ github.event.workflow_run.actor.login }}
+          AUTOMERGE_DEV_MINOR: ${{ vars.AUTOMERGE_DEV_MINOR }}
         run: |
-          reasons=()
-          [ "$ACTOR" = 'dependabot[bot]' ] || reasons+=("head を push したのが Dependabot ではありません: $ACTOR")
-          [ "$COMMITS" = 1 ] || reasons+=("コミットが $COMMITS 個あります")
-          [ "$BASE" = "$DEFAULT_BRANCH" ] || reasons+=("base が既定のブランチ（$DEFAULT_BRANCH）ではありません: $BASE")
-          files=$(gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json files,changedFiles --jq '
-            if (.files | length) == 0 or (.files | length) != .changedFiles then "変わったファイルの全部を確かめられません"
-            else [.files[].path | select(test("(^|/)(uv\\.lock|package-lock\\.json|\\.terraform\\.lock\\.hcl)$") | not)]
-              | if length == 0 then "" else "ロックファイル以外が変わっています: " + (.[:5] | join(", ")) end
-            end')
-          [ -z "$files" ] || reasons+=("$files")
-          while IFS= read -r line; do
-            [ -z "$line" ] || reasons+=("$line")
-          done < <(jq -r --arg dev "$DEV_MINOR" '
-            def auto: .updateType == "version-update:semver-patch"
-              or ($dev == "true" and .updateType == "version-update:semver-minor" and .dependencyType == "direct:development");
-            if length == 0 then "更新のメタデータを読めません"
-            else .[] | select(auto | not)
-              | .dependencyName + ": " + (if (.updateType // "") == "" then "更新の種別を確かめられません"
-                  else (.updateType | sub("version-update:semver-"; "")) + " は人が見ます" end)
-            end' <<<"${DEPS:-[]}")
-
-          if [ ${#reasons[@]} -eq 0 ]; then
-            echo "自動マージの対象です"
+          PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --author 'app/dependabot' --state open \
+            --json number,headRefOid --jq "[.[] | select(.headRefOid == \"$HEAD\")][0].number // empty")
+          if [ -z "$PR" ]; then
+            echo "この head の、開いている Dependabot の PR はありません"
+            exit 0
+          fi
+          export PR
+          echo "pr=$PR" >> "$GITHUB_OUTPUT"
+          reasons=$(python3 .github/scripts/dependabot_triage.py)
+          if [ -z "$reasons" ]; then
+            echo "#$PR: 自動マージの対象です"
             echo "auto=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          printf '人が見ます: %s\n' "${reasons[@]}"
+          printf '#%s: 人が見ます\n%s\n' "$PR" "$reasons"
+          [ "${reasons#head が変わりました}" = "$reasons" ] || exit 0
           # 前の head に付いた auto-merge の予約とラベルが残っていれば、外す。
           gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --disable-auto || true
           gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --remove-label automerge || true
-          if [ "$LABELED" != true ]; then
+          if ! gh pr view "$PR" --repo "$GITHUB_REPOSITORY" --json labels --jq '.labels[].name' | grep -qx needs-review; then
             gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label needs-review
             gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" \
-              --body "$(printf '自動マージの対象外です。レビューをお願いします。\n\n'; printf -- '- %s\n' "${reasons[@]}")"
+              --body "$(printf '自動マージの対象外です。レビューをお願いします。\n\n'; sed 's/^/- /' <<<"$reasons")"
           fi
+      # 開いている PR が上限に達すると、新しい PR が作られなくなる。近づいたら Issue で知らせる。
+      - name: 開いている PR が上限に近いかを確かめる
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/dependabot_limit.py
 
   # 専用の GitHub App で承認し、auto-merge を予約する。CI が通ると、GitHub がマージキューに入れる。
   # GITHUB_TOKEN で予約すると、merge_group の CI が起動せず、キューが止まる。
@@ -112,29 +101,10 @@ jobs:
       - name: 承認して、auto-merge を予約する
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ needs.triage.outputs.pr }}
         run: |
           # 承認は、確かめた head に付ける。あとから push されたコミットには付かない。
           gh api -X POST "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews" -f event=APPROVE -f commit_id="$HEAD" \
             -f body="patch の更新です。CI が通ると、自動でマージされます。" --silent
           gh pr edit "$PR" --repo "$GITHUB_REPOSITORY" --add-label automerge --remove-label needs-review
           gh pr merge "$PR" --repo "$GITHUB_REPOSITORY" --auto --match-head-commit "$HEAD"
-
-  # 開いている PR が上限に達すると、新しい PR が作られなくなる。近づいたら Issue で知らせる。
-  limit:
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      pull-requests: read
-      issues: write
-    steps:
-      - uses: actions/checkout@v6.0.3
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          persist-credentials: false
-      - name: 開いている PR が上限に近いかを確かめる
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 .github/scripts/dependabot_limit.py
