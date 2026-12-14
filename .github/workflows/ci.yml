@@ -137,7 +137,7 @@ jobs:
         with:
           version: ${{ steps.versions.outputs.uv }}
           enable-cache: true
-      - name: 振り分け、バージョンの同期、GitHub の設定のテスト。バージョンの管理場所と Dependabot 用の Dockerfile が揃っていることも確かめる
+      - name: Dependabot の PR の読み取り、バージョンの同期、GitHub の設定のテスト。バージョンの管理場所と Dependabot 用の Dockerfile が揃っていることも確かめる
         run: uv run --locked just automation
 
   # 本番のイメージがビルドできることを確かめる。起動の確認とテストは、ここでは行わない。

@@ -2,5 +2,5 @@
 #
 # コード所有者のレビューは、ruleset owners で必須にする。自動マージの App だけを免除する。
 # 免除された App は、どの PR もコード所有者のレビューなしで通せる。GitHub はファイルで絞らない。
-# App が通す PR を、ロックファイルだけを変える Dependabot の PR に絞っているのは、振り分けの判定だけ。
+# App が通す PR を、ロックファイルだけを変える Dependabot の PR に絞っているのは、.github/workflows/dependabot-merge.yml の判定だけ。
 * @kazufusa

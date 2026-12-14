@@ -114,7 +114,7 @@ FAILURE = (
 
 class FailureReportTest(unittest.TestCase):
     def test_same_report_after_other_comments_is_not_repeated(self):
-        # 以前は最後のコメントだけを見ていたので、振り分けの知らせが後に入ると、同じ知らせを重ねていた。
+        # 以前は最後のコメントだけを見ていたので、自動マージの workflow の知らせが後に入ると、同じ知らせを重ねていた。
         comments = [comment("github-actions[bot]", FAILURE), TRIAGE]
         self.assertTrue(version_sync.already_reported(comments, FAILURE))
 

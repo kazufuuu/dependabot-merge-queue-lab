@@ -32,7 +32,7 @@ import urllib.request
 from pathlib import Path
 
 import versions
-from dependabot_merge import app_token, gh
+from dependabot_pr import app_token, gh
 from version_sync import SyncError, app_api, create_commit, decode, encode, write_output
 
 # open の job で App のトークンに付ける権限。ブランチとコミットを作るのに contents、

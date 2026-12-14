@@ -39,7 +39,7 @@ infra:
     terraform validate
     terraform test
 
-# 仕組み（振り分け、バージョンの同期、GitHub の設定）のテストと、バージョンが揃っていることの確認
+# 仕組み（Dependabot の PR の読み取り、バージョンの同期、GitHub の設定）のテストと、バージョンが揃っていることの確認
 automation:
     python3 -m unittest discover -s .github/scripts
     python3 -m unittest discover -s .github/repo-settings

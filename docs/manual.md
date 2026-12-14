@@ -12,7 +12,7 @@
 ## 仕組みのあらまし
 
 Dependabot（GitHub の機能）が、使っているライブラリやツールの新しいバージョンを見つけ、更新の PR を出します。
-その PR を、仕組みが 2 つに振り分けます。
+その PR を、仕組みが 2 つに分けます。
 
 ライブラリの patch の更新は、テストが通れば、人を待たずに main に入ります。それ以外は、コード所有者にレビューの依頼が付き、人が判断します。
 
@@ -28,7 +28,8 @@ Dependabot（GitHub の機能）が、使っているライブラリやツール
 | マージキュー | 承認済みの PR を、最新の main と合わせて CI を動かし直してから入れる、GitHub の待ち行列 |
 | cooldown | 公開から 7 日たつまで、そのバージョンを取り込まない決まり。セキュリティアップデートには置かない |
 | Dependabot 用の Dockerfile | 新しいバージョンを PR にするためだけのファイル（`dependabot/Dockerfile`）。Terraform 本体は Dependabot が、Python と Node は `security-release` の workflow が上げる。バージョンを管理する場所ではない。中身は機械が `.python-version` などに揃える |
-| GitHub App（App） | この仕組み専用の、機械のアカウントにあたるもの。条件を満たした PR を承認して、マージキューに入れる。人のアカウントではない |
+| GitHub App（App） | この仕組み専用の、機械のアカウントにあたるもの。条件を満たした PR を承認し、auto-merge を予約する。人のアカウントではない |
+| auto-merge | 条件が揃ったら GitHub が PR をマージする予約。このリポジトリでは、CI が通ると、GitHub が PR をマージキューに入れる |
 | コード所有者 | `.github/CODEOWNERS` に書いた、ファイルの責任者。このリポジトリでは、1 人（`kazufusa`）が、すべてのファイルのコード所有者になっている |
 | 組織の所有者 | GitHub の organization の owner。設定の反映（`settings-apply`）や、App の作成を行う。前の行の「コード所有者」（ファイルの責任者）とは別 |
 | manifest | 依存の範囲を書くファイル（`pyproject.toml`、`package.json`、`infra/versions.tf` の `required_providers`）。ロックファイルとは別 |
@@ -60,8 +61,8 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 
 | 更新 | 変わるファイル | 起きること | メンバーがすること |
 |---|---|---|---|
-| ライブラリの patch で、ロックファイルだけが変わる | ロックファイル（`uv.lock`、`api/uv.lock`、`web/package-lock.json`、`infra/.terraform.lock.hcl`） | テストが通ると、`automerge` ラベルが付き、2〜3 分で main に入る | 何もしない |
-| ライブラリの patch で、テストが落ちた | ロックファイル | `needs-review` ラベルと理由のコメントが付く | レビューする |
+| ライブラリの patch で、ロックファイルだけが変わる | ロックファイル（`uv.lock`、`api/uv.lock`、`web/package-lock.json`、`infra/.terraform.lock.hcl`） | PR が出た時点で `automerge` ラベルが付く。テストが通ると main に入る（作り替える前の仕組みでは、PR から 2〜3 分） | 何もしない |
+| ライブラリの patch で、テストが落ちた | ロックファイル | マージされず、`automerge` ラベルのまま開いて残る。ラベルもコメントも付かない | 一覧で見つけ、直すか閉じる（「テストが落ちた更新」の節） |
 | ライブラリの minor、major | 範囲の中ならロックファイルだけ。範囲を超えると、`pyproject.toml`、`package.json`、`infra/versions.tf` も変わる | `needs-review` ラベルが付く | レビューする |
 | Terraform 本体 | `infra/versions.tf`。Dependabot 用の Dockerfile も一緒に変わる | `needs-review` ラベルが付く。patch、minor、major の全部の PR が出る | レビューする |
 | Python と Node のランタイム | `.python-version` か `.node-version`。Dependabot 用の Dockerfile も一緒に変わる | `security-release` が、セキュリティの修正を含むバージョンの PR だけを cooldown なしで出す。`needs-review` ラベルが付く | レビューする |
@@ -78,31 +79,36 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 
 ### 人が判断する PR の探し方
 
-人が判断するのは `needs-review` ラベルの付いた PR です。`automerge` ラベルの PR は、放っておいて構いません。
+人が判断するのは `needs-review` ラベルの付いた PR です。`automerge` ラベルの PR は、ふつうは放っておいて構いません。
+ただし、`automerge` ラベルの PR が開いたまま残っていれば、CI かマージキューで落ちています。この PR には `needs-review` が付かないので、人が見つけて判断します。
 
 自分に依頼された PR は、`https://github.com/pulls/review-requested` で見られます。このリポジトリの、人が判断する PR は、PR の一覧を `is:open label:needs-review` で絞り込むと見られます。
+CI やマージキューで落ちた patch の PR は、`is:open label:automerge` で見られます。この絞り込みは、今の仕組みではまだ実物で確かめていません。
 
 レビューの依頼は CODEOWNERS のコード所有者に付きます。コード所有者が複数なら、全員に付きます。
 
 ### レビューの進め方
 
-1. PR のコメントで、人に回った理由を読む。「pytest: minor は人が見ます」「必須のチェックが落ちました」などと書いてある
+1. PR のコメントで、人に回った理由を読む。「pytest: minor は人が見ます」「コミットが 2 個あります」などと書いてある。`automerge` ラベルのまま残った PR には、このコメントが無い
 2. Dependabot が PR の本文に付ける、リリースノートと変更の一覧を読む
 3. CI の結果を見る。落ちていれば、次の節へ進む
 4. 問題が無ければ、Approve して、Merge when ready を押す。マージキューが最新の main と合わせて CI を動かし直してから入れる
 
-マージキューの中の CI で落ちた PR は、キューから外れて、開いたままになります。自動マージの PR なら、`needs-review` ラベルが付いて人に回る作りです。キューで落ちても PR の head のチェックは成功のまま残るので、振り分けは PR のタイムラインの記録で見分けます。人がキューから手で外した PR も、人に回します。Dependabot が rebase すると、その PR はもう一度自動マージの候補になります。
-キューの CI で落ちて人に回る動きは、2026-12-11 に実物で確かめました（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)）。外れた記録の reason は `failed_checks` でした。人が手で外した場合、人に回すと決めた PR を振り分けがキューから外す操作、rebase のあとで候補に戻る動きは、単体テストで確かめただけです。
+マージキューの中の CI で落ちた PR は、キューから外れて、開いたままになります。自動マージの PR でも、`needs-review` は付きません。`automerge` ラベルのまま残ります。
+キューで落ちても、PR の head のチェックは成功のまま残ります。キューの CI は、キューが作るブランチで動くためです。
+作り替える前の仕組みは、この PR に `needs-review` を付けて人に回していました（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)。2026-12-11、外れた記録の reason は `failed_checks`）。今の仕組みには、この処理がありません。
+Dependabot が rebase すると、workflow がもう一度動き、条件を満たせば承認し直します。この動きは、今の仕組みではまだ実物で確かめていません。
 
 入れない更新は PR を閉じます。Dependabot は、そのバージョンを通常の実行では出し直しません（Dependabot が閉じた [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) で確かめた）。次のバージョンが出ると、新しい PR が出ます。
 
 ### テストが落ちた更新
 
 落ちた更新は自動では入りません。レビューの依頼を受けたコード所有者が、その PR で直します。
+ライブラリの patch で落ちた PR は、`automerge` ラベルのまま開いて残ります。`is:open label:automerge` で見つけます。
 
 1. 落ちた job を見る。コードのテスト（`workspace`、`api`、`web`、`infra`）か、本番のイメージのビルド（`image`）かが分かる
 2. PR のブランチを取得し、コードかテストを直して push する
-3. 人が push すると、その PR は自動マージの対象から外れる。ほかの人の承認で入れる
+3. 人が push すると、その PR は自動マージの対象から外れる。App の承認は消え、workflow が auto-merge の予約と `automerge` ラベルを外し、`needs-review` を付ける。ほかの人の承認で入れる
 
 バージョンの同期が失敗したときは、PR に、理由と直し方のコメントが付きます。
 
@@ -237,9 +243,9 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 
 1. Dependabot が、週に 1 回、新しいバージョンを確かめて PR を出す。セキュリティアップデートは、待たずに出す。Python と Node のランタイムは、Dependabot ではなく `security-release` が、セキュリティアップデートだけを出す
 2. Dependabot 用の Dockerfile を上げる PR には、`version-sync` がコミットを足す。このコミットで、`.python-version` などのバージョンを書き換える
-3. workflow の `ci` が、テストとイメージのビルドを動かす
-4. `dependabot-merge` が、PR を振り分ける。条件を満たす PR は App が承認してマージキューに入れる。それ以外には `needs-review` ラベルと理由のコメントを付ける
-5. マージキューが、最新の main と合わせて CI を動かし直し、通れば main に入れる
+3. `dependabot-merge` が、PR が開いたときと head が変わったときに、自動マージの条件を確かめる。満たす PR は、App が承認し、auto-merge を予約する。それ以外には `needs-review` ラベルと理由のコメントを付ける
+4. workflow の `ci` が、テストとイメージのビルドを動かす。3 と同時に動く
+5. CI が通ると、GitHub が予約済みの PR をマージキューに入れる。キューが最新の main と合わせて CI を動かし直し、通れば main に入れる。CI が落ちた PR は、マージされずに残る
 
 ### 部品と役割
 
@@ -248,8 +254,9 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | `.github/dependabot.yml` | 何を、いつ、どうまとめて更新するか |
 | `.github/CODEOWNERS` | すべてのファイルのコード所有者。レビューの依頼先になる |
 | `.github/workflows/ci.yml` | CI。テストと、本番のイメージのビルド |
-| `.github/workflows/dependabot-merge.yml` と `.github/scripts/dependabot_merge.py` | PR の振り分けと、自動マージ |
-| `.github/scripts/dependabot_limit.py` | 開いている PR が上限に近づいたら、Issue で知らせる |
+| `.github/workflows/dependabot-merge.yml` | 自動マージの条件の確認（`triage`）、承認と auto-merge の予約（`merge`）、上限の確認（`limit`）。種別は `dependabot/fetch-metadata` で読み、App のトークンは `actions/create-github-app-token` で作る |
+| `.github/scripts/dependabot_limit.py` | 開いている PR が上限に近づいたら、Issue で知らせる。`dependabot-merge` の `limit` の job が動かす |
+| `.github/scripts/dependabot_pr.py` | ほかのスクリプトが使う共通の部品。Dependabot のメタデータと PR の読み取り、App のトークンの作成 |
 | `.github/workflows/version-sync.yml` と `.github/scripts/version_sync.py` | Dependabot 用の Dockerfile のバージョンを、`.python-version` などへ写す |
 | `.github/workflows/security-release.yml` と `.github/scripts/security_release.py` | Python と Node のセキュリティアップデートを見つけ、待たずに PR を出す。ランタイムの PR を出すのは、これだけ。Python と Node は別の PR。今の形で出た実例は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132)（Node だけの 1 本） |
 | `.github/scripts/versions.py` | `.python-version` などのバージョンと、Dependabot 用の Dockerfile を読み、揃っていることを確かめる |
@@ -258,7 +265,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | `.github/workflows/audit.yml` | 依存の既知の脆弱性を、PR ごとと 1 日 1 回調べる。必須のチェックには入れない |
 | `.github/workflows/actions.lock` | workflow が使う action を、コミットで固定する |
 | `.github/repo-settings/` | リポジトリの設定、ruleset、GitHub App を用意するスクリプト |
-| GitHub App | 承認、マージキューへの投入、バージョンを写すコミット、セキュリティアップデートの PR の作成を行うアカウント |
+| GitHub App | 承認、auto-merge の予約、バージョンを写すコミット、セキュリティアップデートの PR の作成を行うアカウント |
 | ruleset（`main`、`owners`、`tags`） | main とタグの保護。コード所有者のレビューで免除するのは、自動マージの App だけ |
 
 ### 変えられる点
@@ -273,7 +280,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 | 同時に開く PR の上限 | `.github/dependabot.yml` の `open-pull-requests-limit` |
 | まとめるライブラリ群 | `.github/dependabot.yml` の `groups` に、名前の並び（`patterns`）で足す。更新の種別ではまとめない |
 | 更新の対象 | `.github/dependabot.yml` に設定を足す。Python や Node のようなランタイムを足すときは、2 か所に足す。Dependabot 用の Dockerfile に `FROM` を、`.github/scripts/versions.py` に読み方を足す。出す更新の範囲（patch だけ、全部のバージョンを無視する、など）は、`ignore` で決める |
-| ロックファイルの種類 | `.github/scripts/policy.json` の `lockfiles` に足す |
+| ロックファイルの種類 | `.github/workflows/dependabot-merge.yml` の `triage` の job にある、ロックファイルの名前の正規表現に足す |
 | イメージの種類（`slim` を別の種類に替える） | `.github/scripts/policy.json` の `image_variants` を書き換える。Dependabot 用の Dockerfile の `FROM` のタグも、同じ種類に書き換える。本番のイメージのビルドは、同じ設定から種類を取るので、書き換えは要らない。設定と `FROM` が食い違うと、CI の `automation` が落ちる。`slim` 以外の種類で Dependabot が PR を出すところは、確かめていない |
 
 `uv run just settings-apply` は、`.github/repo-settings/settings.py` を呼びます。組織の所有者で、リポジトリの管理者でもある人が動かします。
@@ -298,8 +305,7 @@ CI が落ちたときは、落ちた job と同じ名前のレシピを手元で
 
 ### 調べ方
 
-最初に、`dependabot-merge` の workflow の実行ログを見ます。PR ごとに、判定と理由が 1 行ずつ出ます。
-処理に失敗した PR は、ログの最後にまとめて出ます。1 本が失敗しても、残りの PR の処理は続きます。
+最初に、`dependabot-merge` の workflow の実行ログを見ます。実行は PR のイベントごとに分かれます。`triage` の job のログに、判定と理由が出ます。
 PR に人が回った理由は、その PR のコメントにも書いてあります。
 
 次の表は検証で実際に当たった詰まり方です。
@@ -308,7 +314,7 @@ PR に人が回った理由は、その PR のコメントにも書いてあり�
 |---|---|---|
 | patch の PR が出なくなった。エラーは無い | 更新の種別でまとめたグループの PR が開いている。Dependabot は、そのディレクトリの全部の依存を処理済みとみなす | 種別でまとめるグループを作らない。まとめるのはバージョンが連動するライブラリ群だけにする |
 | patch の PR が出なくなった。エラーは無い。Dependabot のログには PR を作ったと読める行（created）が出るが、PR は無い | 開いている PR が上限に達している。created と出る理由は分かっていない | 人の判断待ちの PR を、マージするか閉じる。近づくと Issue が立つ |
-| 承認済みの PR がマージキューで止まったまま | `GITHUB_TOKEN` でキューに入れた。キューの CI が起動しない | App のトークンで入れる。この仕組みはそうしている |
+| 承認済みの PR がマージキューで止まったまま | `GITHUB_TOKEN` でキューに入れた。キューの CI が起動しない | App のトークンで入れるか、auto-merge を予約する。この仕組みはそうしている |
 | 公開されたばかりのバージョンが提案された | Docker Hub 以外のレジストリのイメージでは、cooldown が効かない | イメージは Docker Hub のものを使う。ほかのレジストリのイメージを `FROM` に書くと、CI が落ちる |
 | Dependabot の uv の更新が失敗する | `requires-python` や `required-version` を 1 点に固定している | 範囲で書く。バージョンの固定は `.python-version` などのファイルで行う |
 | action の patch と minor の更新が出ない | `uses:` を major だけのタグ（`@v6`）で書いている | 完全なタグ（`@v6.0.3`）で書く |
@@ -319,7 +325,7 @@ PR に人が回った理由は、その PR のコメントにも書いてあり�
 | ランタイムの PR が「Superseded by」で閉じられ、別の PR が出た | 目印のあるコミットが足された PR で、2026-12-11 に 2 回起きた。main の Node を下げたとき（#102 から #134）と、Node の新しいバージョンを無視させたとき（#134 から #140）。理由は確かめていない。main の Node を戻したときは、同じ PR のまま作り直された（#134） | 新しい PR を見る。`version-sync` が、新しい PR にもコミットを足す。今は Dependabot が Node の PR を出さない。Node の最後の PR（[PR #140](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/140)）は、2026-12-11 に人が閉じた |
 | 新しいバージョンが出ているのに、ランタイムや Terraform 本体の PR が古いまま。エラーは無い。Dependabot のログには created と出る | PR に目印の無いコミットが足されている。Dependabot は新しい PR の作成を求めるが、PR は作られない。作るかどうかは GitHub のサービスの側で決まると見ている。その判定は公開されていない（Terraform 本体の [PR #103](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/103) で見た。1.17.3 が cooldown を過ぎても、1.17.1 のまま） | PR を閉じる。次の Dependabot の実行で、新しいバージョンの PR が出る。目印の無いコミットが残る PR でも、上げる先がいちばん新しいバージョンなら、閉じずにマージの判断をする。閉じると、同じバージョンの PR は出し直されない（Python の [PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101) は、この理由で開けている。3.13.18 は、`security-release` も出し直さない）。`@dependabot recreate` は、目印の無い PR では反応が無かった（2026-12-11 の #101 と #103）。#103 を閉じると、次の実行で [PR #144](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/144)（1.17.3）が出た。閉じる前の 8 回の実行では出なかった。Dependabot の実行を起こすには、`.github/dependabot.yml` を変える（「Dependabot が PR を作り直さない」の行） |
 | 閉じた PR と同じバージョンの PR が出ない。ログに「Pull request #134 already exists」と出る。#134 は閉じている | Dependabot は、閉じた PR と同じバージョンを、通常の実行では出し直さない | 同じ依存の開いている PR に `@dependabot recreate` とコメントする。[PR #140](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/140) は、頼むと 24.23.0 で作り直された（2026-12-11） |
-| 自動マージの PR に `needs-review` が付いた。PR のチェックは全部通っている | マージキューの CI で落ち、キューから外れた。PR のコメントに、外れた理由（reason）が出る（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135) では `failed_checks`） | キューの CI の実行（ブランチ `gh-readonly-queue/main/pr-<番号>-…`）のログを見る。直せないときは、人が判断する |
+| `automerge` ラベルの PR が開いたまま残る。PR のチェックは全部通っている | マージキューの CI で落ち、キューから外れた。今の仕組みは、ラベルもコメントも付けない。作り替える前の仕組みでは、`needs-review` と、外れた理由（reason）のコメントが付いた（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135) では `failed_checks`） | キューの CI の実行（ブランチ `gh-readonly-queue/main/pr-<番号>-…`）のログを見る。直せないときは、人が判断する |
 | Dependabot が PR を作り直さない | Dependabot は、コメントの依頼に反応しないことがある。Dependabot の実行が起きても、開いている PR を「すでにある」（already exists）と扱い、作り直さないことがある。どちらもこちらでは直せない（[PR #78](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/78) で見た） | 人が衝突を直して入れるか、閉じて次のバージョンを待つ。Dependabot の設定の `directory` を変えると、新しい PR が出直す（Dependabot 用の Dockerfile を移したときに見た。古い PR は残るので、人が閉じる）。実行を起こすには、`.github/dependabot.yml` の設定（時刻など）を変える。1 か所の時刻を変えただけで、全部の設定の実行が起きた。1 つの設定だけを起こすことは、できなかった。注意書きだけを変えた push でも、全部の設定の実行が起きたことがある |
 | Dependabot 用の Dockerfile から外した依存の PR が、開いたまま残る | Dependabot は、設定から外れた依存を確かめなくなる。その PR を閉じもしない（uv を Dependabot 用の Dockerfile から外したあとの [PR #74](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/74) で見た。人が閉じた） | 人が PR を閉じる。ブランチは閉じたあとに消す |
 | main に push できない | ruleset が PR とレビューと CI を求めている | PR を出す。人が 1 人の組織では、自分の PR を承認できない。「人が 1 人の組織で、人の PR を main に入れる手順」で入れる |
@@ -331,12 +337,12 @@ Dependabot の実行ログは、リポジトリの Insights、Dependency graph�
 
 | したいこと | 方法 |
 |---|---|
-| 自動マージを止める | Actions の画面で、workflow `dependabot-merge` を無効にする。書き込み権限のある人ができる。PR は出続け、人が判断する形になる |
+| 自動マージを止める | Actions の画面で、workflow `dependabot-merge` を無効にする。書き込み権限のある人ができる。PR は出続け、人が判断する形になる。ただし、予約済みの PR は、CI が通るとマージされる。`is:open label:automerge` の PR ごとに、`gh pr merge <番号> --disable-auto` で予約を外す |
 | App を止める | 組織の Settings、GitHub Apps で、Suspend する。組織の所有者ができる。試していない |
 | 悪い更新を探す | `automerge` ラベルの付いた、マージ済みの PR を一覧にする（`is:merged label:automerge`） |
 | 悪い更新を戻す | その PR を打ち消す PR を出す。人が出す PR なので、通常のレビューを通る |
 
-workflow の無効化と再開は、実物で確かめました。
+workflow の無効化と再開は、作り替える前の workflow で、実物で確かめました。予約を外す操作は試していません。
 
 ### 人が 1 人の組織で、人の PR を main に入れる手順
 

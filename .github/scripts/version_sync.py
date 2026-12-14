@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 import versions
-from dependabot_merge import DEPENDABOT_COMMITTER, app_token, fetch_pull_requests, gh, load_policy
+from dependabot_pr import DEPENDABOT_COMMITTER, app_token, fetch_pull_requests, gh, load_policy
 
 WORKTREE = Path("pr")
 
@@ -250,7 +250,7 @@ def already_reported(comments: list[dict], body: str) -> bool:
     """同じ文面の失敗の知らせを、この仕組みが既にコメントしたかどうか。
 
     comments は issues/<番号>/comments の応答を、ページをたどって全部集めたもの。
-    最後のコメントだけを見ると、間にほかのコメント（振り分けの知らせなど）が入ったときに、同じ知らせを重ねてしまう。
+    最後のコメントだけを見ると、間にほかのコメント（自動マージの workflow の知らせなど）が入ったときに、同じ知らせを重ねてしまう。
     理由が変わったときは文面が変わるので、もう一度知らせる。
     """
 

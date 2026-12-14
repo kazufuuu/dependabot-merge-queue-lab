@@ -1,6 +1,7 @@
 # 自動マージ用の GitHub App
 
-patch の更新を自動で承認し、マージキューに入れるための GitHub App を用意する手順です。
+patch の更新を自動で承認し、auto-merge を予約するための GitHub App を用意する手順です。
+予約した PR は、CI が通ると、GitHub がマージキューに入れます。
 ほかのリポジトリに同じ仕組みを入れるときも、この文書の手順で再現できます。
 
 ## App が要る理由
@@ -8,9 +9,9 @@ patch の更新を自動で承認し、マージキューに入れるための G
 理由は 2 つあります。
 
 1 つ目は、マージキューの CI を起動するためです。
-workflow の `GITHUB_TOKEN` で PR をマージキューに入れると、`merge_group` の CI が起動しません。
+workflow の `GITHUB_TOKEN` で PR をマージキューに入れると、`merge_group` の CI が起動しません。`GITHUB_TOKEN` で auto-merge を予約したときも、同じ理由でキューが止まる見込みです。
 `GITHUB_TOKEN` が起こしたイベントは、workflow を起動しないためです。
-このリポジトリでは、キューに入った PR が CI 待ちのまま 3 分以上動かないことを確かめました。
+このリポジトリでは、作り替える前の仕組みで、キューに入った PR が CI 待ちのまま 3 分以上動かないことを確かめました。
 同じ PR を人のアカウントで入れ直すと、CI が起動し、46 秒でマージされました。
 キューのブランチを指して CI を `workflow_dispatch` で起動する方法も試しました。CI は成功しましたが、キューは 16 分たっても進みませんでした。
 
@@ -18,6 +19,10 @@ workflow の `GITHUB_TOKEN` で PR をマージキューに入れると、`merge
 `GITHUB_TOKEN` に承認を許すと、書き込み権限のある人は誰でも、自分のブランチに足した workflow で PR を承認できます。
 App に承認させると、承認できるのは鍵を使える workflow だけになります。
 鍵は main だけが使える environment に置くので、main に入っている workflow しか承認できません。
+
+`dependabot-merge` の workflow では、鍵を GitHub 公式の action（`actions/create-github-app-token`）に渡してトークンを作ります。
+action は、workflow のロックファイル（`.github/workflows/actions.lock`）でコミットに固定しています。
+`version-sync` と `security-release` では、リポジトリの中のスクリプト（`.github/scripts/dependabot_pr.py` の `app_token`）がトークンを作ります。
 
 ## 用意の手順
 
@@ -48,7 +53,7 @@ App に承認させると、承認できるのは鍵を使える workflow だけ
 - GitHub から戻ってきた一時的な code を、App の ID と秘密鍵に換えます。code は 1 時間で切れるので、すぐに換えます
 - 秘密鍵は、`gh secret set` に標準入力で渡し、画面には出しません。インストールを確かめる API に署名するあいだだけ、一時ファイルに書きます。このファイルは自分だけが読める権限（0600）で作り、署名が済むと消します
 
-App のトークンでする操作は、PR の承認とラベル、マージキューへの投入、バージョンを写すコミット、セキュリティアップデートの PR の作成の 4 つです。
+App のトークンでする操作は、PR の承認とラベル、auto-merge の予約、バージョンを写すコミット、セキュリティアップデートの PR の作成の 4 つです。
 権限の一つずつの用途と、その権限でできてしまうこと、鍵を使う job の一覧は、[GitHub の設定と App の権限](github-settings.md)の「GitHub App」の節にあります。
 作った App の権限が宣言と合っているかは、`uv run just settings-plan <owner>/<repo>` で確かめます。
 
@@ -115,7 +120,7 @@ settings.py は、組織の設定の値を JSON で渡します。`gh api` に `
 
 このリポジトリで確かめた結果は、[app-request.md](app-request.md) に実行の URL つきで書いています。
 
-- patch の更新で、ロックファイルだけを変える Dependabot の PR を待ちます。CI が通ると、App が承認し、`automerge` ラベルが付き、マージキューを通ってマージされます
+- patch の更新で、ロックファイルだけを変える Dependabot の PR を待ちます。PR が出た時点で App が承認し、`automerge` ラベルが付き、auto-merge が予約されます。CI が通ると、マージキューを通ってマージされます。今の仕組み（2026-12-14 に作り替えた）では、まだ確かめていません
 - main 以外のブランチに、`environment: automerge` を指定した job を足します。その job は、ブランチが許可されていないという理由で動きません
 - main 以外のブランチに、`GITHUB_TOKEN` で PR を承認する workflow を足します。承認の API は 422 で失敗します
 
@@ -128,15 +133,22 @@ settings.py は、組織の設定の値を JSON で渡します。`gh api` に `
 
 1. App の設定画面の Private keys で、新しい鍵を作る
 2. 「鍵の登録」のコマンドで、secret を新しい鍵に置き換える
-3. 振り分けの workflow を手動で動かし、成功を確かめる
+3. 次に自動マージの対象の PR が出たとき、`dependabot-merge` の `merge` の job が成功することを確かめる。この workflow は手動では起動できない
 4. App の設定画面で、古い鍵を消す
 
 ### 一時的に止める
 
-振り分けの workflow を無効にします。再開するときは `enable` を使います。
+`dependabot-merge` の workflow を無効にします。再開するときは `enable` を使います。
 
 ```sh
 gh workflow disable dependabot-merge --repo <owner>/<repo>
+```
+
+無効にしても、予約済みの auto-merge は残ります。CI が通るとマージされます。
+止めるときは、`automerge` ラベルの開いている PR ごとに、予約を外します。この操作は試していません。
+
+```sh
+gh pr merge <番号> --disable-auto --repo <owner>/<repo>
 ```
 
 ### App を外す
@@ -150,4 +162,4 @@ App を外すと、自動マージは止まります。Dependabot の PR への�
 
 - App の権限と鍵: 組織の所有者と、App の管理者に加えた人です
 - environment の secret と、使えるブランチ: リポジトリの管理者です
-- 振り分けの判定: main に変更を入れられる人です。変更には、コード所有者のレビューが要ります
+- 自動マージの判定（`.github/workflows/dependabot-merge.yml`）: main に変更を入れられる人です。変更には、コード所有者のレビューが要ります

@@ -4,13 +4,15 @@
 開発の文脈を知らなくても読めるように書いています。作業の手順は [github-app.md](github-app.md) にあります。
 
 この文書の実例は、検証用の組織 `kazufuuu` のリポジトリ `dependabot-merge-queue-lab` で、2026-11-14 から 12-11（JST）に確かめたものです。
+2026-12-14 に、自動マージの仕組みを作り替えました（README の「自動マージの workflow」）。PR 番号や実行の URL の付いた実例は、作り替える前の仕組みのものです。作り替えたあとの仕組みは、まだ実物で確かめていません。
 
 ## 依頼の要点
 
 - GitHub App を 1 つ作り、指定したリポジトリ 1 つにだけ入れてください。App は 1 つで足ります
 - 権限は、Contents と Pull requests の書き込みの 2 つだけです
 - 秘密鍵は担当者が作り、リポジトリの所定の場所（environment `automerge`）に登録してください。開発者は鍵の中身を見ません
-- App が行うのは 3 つだけです。条件を満たした依存の更新の承認とマージキューへの投入、バージョンを写すコミット、Python と Node のセキュリティアップデートの PR の作成です
+- App が行うのは 3 つだけです。条件を満たした依存の更新の承認と auto-merge の予約、バージョンを写すコミット、Python と Node のセキュリティアップデートの PR の作成です
+- 鍵を使う job の 1 つは、GitHub 公式の action（`actions/create-github-app-token`）に鍵を渡してトークンを作ります。action はコミットで固定しています
 
 ## 用語
 
@@ -22,6 +24,8 @@
 | ロックファイル | 実際に使うバージョンを記録するファイル。人が書くのではなく、ツールが書き出す |
 | CI | PR ごとに自動で動くテスト |
 | マージキュー | 承認済みの PR を並べ、最新の main と合わせて CI を動かし直してから入れる、GitHub の待ち行列 |
+| auto-merge | 条件が揃ったら GitHub が PR をマージする予約。このリポジトリでは、CI が通ると、GitHub が PR をマージキューに入れる |
+| action | workflow から呼ぶ部品。GitHub や第三者が公開する |
 | workflow | リポジトリに置いた自動処理（GitHub Actions） |
 | `GITHUB_TOKEN` | workflow に自動で渡る、そのリポジトリ用の一時的な権限 |
 | environment | secret の置き場所。使えるブランチを絞れる |
@@ -40,7 +44,8 @@ workflow の `GITHUB_TOKEN` だけでは、マージキューを使った自動�
 `GITHUB_TOKEN` で PR をマージキューに入れると、キューの CI が起動せず、PR がキューに留まったままになります。
 `GITHUB_TOKEN` が起こしたイベントは、ほかの workflow を起動しない決まりだからです。
 
-実例は次のとおりです。
+今の仕組みは、App のトークンで auto-merge を予約します。CI が通ると、GitHub が PR をマージキューに入れます。
+実例は次のとおりです。作り替える前の仕組みで、キューに入れるアカウントを変えて試しました。
 
 | キューに入れたアカウント | 結果 | 証拠 |
 |---|---|---|
@@ -67,16 +72,17 @@ App を入れたあと、この設定は組織とリポジトリの両方で無�
 
 ## 権限
 
-App の用途は 3 つです。1 つ目は、条件を満たした PR の承認とマージです。2 つ目は、Dependabot が上げたバージョンを `infra/versions.tf` などの管理場所へ写すコミットです（README の「バージョンの更新の流れ」）。3 つ目は、Python と Node のセキュリティアップデートの PR の作成です（README の「セキュリティアップデートへの追随」）。
+App の用途は 3 つです。1 つ目は、条件を満たした PR の承認と auto-merge の予約です。2 つ目は、Dependabot が上げたバージョンを `infra/versions.tf` などの管理場所へ写すコミットです（README の「バージョンの更新の流れ」）。3 つ目は、Python と Node のセキュリティアップデートの PR の作成です（README の「セキュリティアップデートへの追随」）。
 
 | 権限 | 水準 | 使う操作 |
 |---|---|---|
-| Contents | 書き込み | PR をマージキューに入れ、main に入れる。Dependabot の PR のブランチに、バージョンを写すコミットを積む。セキュリティアップデートに上げるブランチを作る |
-| Pull requests | 書き込み | PR を承認する。`automerge` ラベルを付ける。セキュリティアップデートに上げる PR を出す |
+| Contents | 書き込み | auto-merge を予約する（CI が通ると、GitHub がマージキューに入れ、main に入れる）。Dependabot の PR のブランチに、バージョンを写すコミットを積む。セキュリティアップデートに上げるブランチを作る |
+| Pull requests | 書き込み | PR を承認する。`automerge` ラベルを付け、`needs-review` を外す。auto-merge を予約する。セキュリティアップデートに上げる PR を出す |
 | Metadata | 読み取り | GitHub が自動で付ける |
 
-この 2 つで足りることは、実物で確かめました。承認とマージは [PR #12](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/12) と [PR #34](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/34)、バージョンを写すコミットは [PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)、PR の作成は [PR #58](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/58) で、この権限だけの App が行っています。
+この 2 つで足りることは、作り替える前の仕組みで、実物で確かめました。承認とマージは [PR #12](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/12) と [PR #34](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/34)、バージョンを写すコミットは [PR #101](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/101)、PR の作成は [PR #58](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/58) で、この権限だけの App が行っています。
 トークンは、job ごとに要る権限だけに絞って作ります（[github-settings.md](github-settings.md) の「鍵を使う workflow と job」）。絞ったあとも、3 つの操作が実物で通りました（2026-12-11、JST）。承認とマージは [PR #131](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/131)、バージョンを写すコミットは [PR #102](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/102)（のちに [PR #134](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/134) に置き換わり、#134 にも同じ内容のコミットが足された）、PR の作成は [PR #132](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/132) です。
+今の `merge` の job が、この権限で承認と auto-merge の予約をできるかは、まだ確かめていません。
 Webhook は使いません。App は外部のサーバーを持たず、通知も受け取りません。
 
 ## 範囲
@@ -88,57 +94,64 @@ Webhook は使いません。App は外部のサーバーを持たず、通知�
 ## App の動き
 
 App のトークンを使う job は 3 つです。どれも main のバージョンで動き、PR の中身を実行しません。
+`dependabot-merge` の `merge` は、GitHub 公式の action（`actions/create-github-app-token`）でトークンを作ります。ほかの 2 つは、リポジトリの中の Python のスクリプトで作ります。
 
 | workflow と job | すること |
 |---|---|
-| `dependabot-merge` の `merge` | 条件を満たした PR を承認し、マージキューに入れる |
+| `dependabot-merge` の `merge` | 条件を満たした PR を承認し、auto-merge を予約する。CI が通ると、GitHub がマージキューに入れる |
 | `version-sync` の `push` | Dependabot が Dependabot 用の Dockerfile のバージョンを上げた PR に、`.python-version` などのファイルの変更を積む |
 | `security-release` の `open` | Python と Node のセキュリティアップデートに上げる PR を出す |
 
-`merge` は、次の条件をすべて満たす PR だけを承認し、マージキューに入れます。
+`merge` は、次の条件をすべて満たす PR だけを承認し、auto-merge を予約します。条件は、鍵を持たない `triage` の job が確かめます。
 
 1. PR の作成者が Dependabot である
 2. コミットが 1 つだけである
-3. そのコミットの作者が Dependabot で、GitHub 自身の鍵で署名されている
+3. そのコミットが、Dependabot の署名つきである。`dependabot/fetch-metadata` が確かめる
 4. その head を push したのが Dependabot である
-5. 変わったファイルがロックファイルだけである
-6. 更新がすべて patch である。脆弱性の修正として出る更新（セキュリティアップデート）も、同じ条件で扱う。違いは cooldown がかからないことだけ。例外として、リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にすると、開発用の依存の minor も対象に入る。開発用の依存は、ruff や pytest など、本番には入らないもの。既定は未設定で、このときは patch だけ。patch、minor、major は、更新の対象として名指しされた直接の依存の上がり幅で判定する。ロックファイルの中で動く間接の依存の上がり幅は、判定に使わない。壊れる更新はテストで止める
-7. CI がすべて通っている
+5. PR の base が、リポジトリの既定のブランチである
+6. 変わったファイルがロックファイルだけである
+7. 更新がすべて patch である。脆弱性の修正として出る更新（セキュリティアップデート）も、同じ条件で扱う。違いは cooldown がかからないことだけ。例外として、リポジトリ変数 `AUTOMERGE_DEV_MINOR` を `true` にすると、開発用の依存の minor も対象に入る。開発用の依存は、ruff や pytest など、本番には入らないもの。既定は未設定で、このときは patch だけ。patch、minor、major は、更新の対象として名指しされた直接の依存の上がり幅で判定する。ロックファイルの中で動く間接の依存の上がり幅は、判定に使わない。壊れる更新はテストで止める
+
+CI の結果は、承認の条件に入れていません。
+App は、PR が出た時点で承認し、auto-merge を予約します。マージの前に CI が通ることは、GitHub が ruleset の必須のチェックで確かめます。
+CI が落ちた PR は、App の承認と予約が付いたまま、マージされずに残ります。
+作り替える前の仕組みは、CI が通ってから承認し、マージキューに入れていました。
 
 3 と 4 の確かめ方は次のとおりです。
 
 - コミットの作者の欄は誰でも自由に書けます。作者の欄だけでは Dependabot と判断しません
-- 署名は、GitHub の API が返す `wasSignedByGitHub` を見ます。Dependabot のコミットは、GitHub 自身の鍵（署名者は `web-flow`）で署名されます。人が自分の鍵で署名したコミットは、署名が有効でも対象にしません
-- head を push したアカウントは、その head で CI を起こしたアカウント（workflow の実行の `actor`）で確かめます。過去の本物のコミットを人が別のブランチへ持ってきた場合は、アカウントが人になるので対象にしません
+- 署名の確認は、Dependabot が公開する action（`dependabot/fetch-metadata`）に任せています。確かめられないと、この action の step が失敗します。そのときは、承認せず、`needs-review` ラベルを付けて人に回します
+- head を push したアカウントは、workflow を起こしたイベントのアカウント（`github.actor`）で確かめます。過去の本物のコミットを人が push し直した場合は、アカウントが人になるので対象にしません
 
-判定の実装は `.github/scripts/dependabot_merge.py` の `classify` と `normalize` です。
+判定は `.github/workflows/dependabot-merge.yml` の `triage` の job にあります。
 
 App がしないことは次のとおりです。
 
-- 人が出した PR を承認しない
-- ロックファイル以外が変わる PR を承認しない。振り分けの判定が、この PR を対象から外す
-- CI が落ちた PR を承認しない
-- Python と Node のランタイム、Terraform 本体のバージョンを上げる PR を承認しない。patch も含めて、すべて人が判断する
-- main に直接 push しない。main への変更は、すべて PR とマージキューを通る
+- 人が出した PR は承認しません
+- ロックファイル以外が変わる PR は承認しません。`triage` の job が、この PR を対象から外します
+- CI が落ちた PR はマージしません。App は CI の前に承認するので、承認は残ります。マージは GitHub が必須のチェックで止めます
+- Python と Node のランタイム、Terraform 本体のバージョンを上げる PR は承認しません。patch も含めて、すべて人が判断します
+- main に直接 push しません。main への変更は、すべて PR とマージキューを通ります
 
 この動きを保証している仕組みは次のとおりです。
 
 | 仕組み | 効き目 |
 |---|---|
-| 判定は main に入っているバージョンで動く | PR の中身で判定を書き換えられない。判定を変えるにはコード所有者のレビューを通す必要がある |
+| 判定は main に入っているバージョンで動く（`pull_request_target`） | PR の中身で判定を書き換えられない。判定を変えるにはコード所有者のレビューを通す必要がある |
 | 鍵は environment `automerge` の secret に置く。この environment は main だけが使える | main 以外のブランチの workflow は、鍵を読めない |
-| 鍵を持つ job で動くスクリプト（`.github/scripts/`）は、Python の標準ライブラリだけで書く。外部のパッケージを入れない | 外部のパッケージを入れないので、悪意のあるパッケージが鍵に触れることが起きない |
-| ブランチ保護（ruleset）で、すべての PR にコード所有者のレビューを必須にする。自動マージの App だけを免除する | 人の操作ではコード所有者の承認なしに PR は通らない。App が通す PR をロックファイルだけに絞るのは、振り分けの判定 |
-| 必須のチェックは全部のテストをまとめた 1 つ | 一部のテストだけが通った状態では、マージできない |
-| マージキューで、最新の main と合わせて CI を動かし直す | 単独では通るが合わせると壊れる変更が入らない。キューの CI で落ちた PR は、キューから外れて人に回る（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)。2026-12-11、仮のテストでキューの CI だけを落とした） |
+| 鍵に触れるコードを限る。`version-sync` と `security-release` では、Python の標準ライブラリだけで書いたスクリプト（`.github/scripts/`）が鍵を使う。`dependabot-merge` の `merge` では、GitHub 公式の action（`actions/create-github-app-token`）が鍵を使う。action は、workflow のロックファイル（`.github/workflows/actions.lock`）でコミットに固定する | 外部のパッケージを入れないので、悪意のあるパッケージが鍵に触れることが起きない。鍵に触れるリポジトリの外のコードは、コミットで固定した GitHub 公式の action 1 つだけになる |
+| ブランチ保護（ruleset）で、すべての PR にコード所有者のレビューを必須にする。自動マージの App だけを免除する | 人の操作ではコード所有者の承認なしに PR は通らない。App が通す PR をロックファイルだけに絞るのは、`dependabot-merge` の workflow の判定 |
+| 必須のチェックは全部のテストをまとめた 1 つ | 一部のテストだけが通った状態では、マージできない。App が先に承認していても、CI が落ちればマージされない |
+| ruleset `main` の、push で古い承認を取り消す設定（`dismiss_stale_reviews_on_push`）と、最後の push のあとの承認を求める設定（`require_last_push_approval`） | App の承認のあとに誰かが push すると、承認が消え、新しい承認が要る。Dependabot 以外の push では、workflow が予約を外し、人に回す |
+| マージキューで、最新の main と合わせて CI を動かし直す | 単独では通るが合わせると壊れる変更が入らない。キューの CI で落ちた PR は、キューから外れ、マージされない。今の仕組みは、この PR に `needs-review` を付けない。作り替える前の仕組みは、人に回していた（[PR #135](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/135)。2026-12-11、仮のテストでキューの CI だけを落とした） |
 
-鍵を使う job は PR の中身を取り出しません。実行もしません。次の 2 か所で確かめられます。
-
-1 つ目は、`.github/workflows/dependabot-merge.yml` の `merge` job です。`actions/checkout` の `ref` が既定のブランチ（main）で、動かすのは main の `.github/scripts/dependabot_merge.py` だけです。2 つ目は、`.github/scripts/dependabot_merge.py` です。PR については GitHub の API を呼ぶだけで、PR のブランチを取得する処理も、PR のファイルを実行する処理もありません。
+鍵を使う job は PR の中身を取り出しません。実行もしません。`.github/workflows/dependabot-merge.yml` の `merge` の job で確かめられます。
+この job には `actions/checkout` がありません。動くのは、トークンを作る action と、`gh` のコマンド（承認、ラベル、auto-merge の予約）だけです。
+PR については、`triage` の job が出した結果（`auto=true`）と、イベントが運ぶ PR の番号と head の SHA だけを使います。
 
 ## 悪用への備え
 
-実際に試した結果です。
+作り替える前の仕組みで、実際に試した結果です（2026-12-14 より前）。
 「App のトークンを直接使い」と書いた行は、main に一時的な workflow を置いて試しました。試したあと、この workflow は消しています。
 表の最後の 4 行のうち 3 行（「1 team」と「kazufuuu/reviewers」の行）は、コード所有者を team にしていた頃の構成での結果です（表のあとの説明）。
 
@@ -161,29 +174,44 @@ App がしないことは次のとおりです。
 今はコード所有者を個人にし、App をコード所有者のレビューの規則で免除しています（2026-12-05）。
 今の形では、App のトークンを直接使うと、CI が通る PR はファイルを問わず通ります。App のトークンを直接使い、「1 team」で拒否された 2 行は、今の形では拒否されません。人がマージキューに入れる行は、今も拒否されるはずですが、試し直していません。
 
+### 今の仕組みに当てはめた見込み
+
+表の結果は、どれも作り替える前の仕組みで得たものです。今の仕組みで試し直してはいません。
+作りから見た見込みは、次のとおりです。
+
+| 表の行 | 今の仕組みでの見込み |
+|---|---|
+| 1 行目と 2 行目（鍵を読む、`GITHUB_TOKEN` で承認する） | 変わらない。environment と Actions の設定で決まり、判定の作りに依らない |
+| 3 行目から 6 行目（人のコミット、偽の作者、API で作るコミット、人の push し直し） | 対象から外れる見込み。コミットの数、fetch-metadata の署名の確認、`github.actor` のどれかで外れる。コメントの文は変わる |
+| 7 行目（CI が落ちる patch） | 変わる。App は PR が出た時点で承認し、auto-merge を予約する。CI が落ちるとマージされない。`needs-review` は付かず、`automerge` ラベルのまま残る |
+| 8 行目（ロックファイル以外も変わるセキュリティアップデート） | 対象から外れ、`needs-review` が付く見込み |
+| 9 行目から 12 行目（App のトークンを直接使う） | 変わらない。ruleset で決まり、判定の作りに依らない |
+
+### 試していない偽装
+
 試していない偽装が 2 つあります。
 
-1 つ目は、人が GitHub に登録した自分の鍵で署名し、作者を Dependabot と偽ったコミットです。試験に使える登録済みの鍵が無く、実物では試していません。判定は、`wasSignedByGitHub` で偽のコミットを弾きます。この分岐は、`.github/scripts/test_dependabot_merge.py` の `SignatureTest` で確かめています。head を push したアカウントの条件でも弾かれます。
+1 つ目は、人が GitHub に登録した自分の鍵で署名し、作者を Dependabot と偽ったコミットです。試験に使える登録済みの鍵が無く、実物では試していません。
+作り替える前の判定は、`wasSignedByGitHub` で GitHub 自身の鍵の署名に絞り、偽のコミットを弾いていました。この分岐は単体テストで確かめていました。
+今の署名の確認は、fetch-metadata に任せています。fetch-metadata が GitHub 自身の鍵の署名に絞っているかは、確かめていません。
+ただし、このコミットを push するのは人なので、head を push したアカウントの条件（条件 4）で弾かれる作りです。
 
 2 つ目は、GitHub の画面で作ったコミットです。GitHub の鍵で署名されますが、画面では作者が操作した人になり、Dependabot を名乗れません。Dependabot の PR に足すと、コミットが 2 つになるか、head を push したアカウントが人になります。
 
-条件 4 はこの検証の途中で足しました。足す前は、人が Dependabot のコミットに戻した PR #34 が自動マージされました（14:34 に kazufusa が戻し、14:36 にマージ）。入った内容は Dependabot が作ったものですが、過去の更新を人の判断で入れ直せる状態でした。足したあとは、同じ操作が弾かれます（「悪用への備え」の表の 3 行目）。
+### head を push したアカウントの確かめ方
 
-条件 4 の確かめ方を、さらに絞り込みました。前は、head のコミットで動いた CI の実行の actor だけを見ていました。この見方には穴がありました。書き込み権限のある人が、自分のブランチに workflow を置いたとします。その workflow の `GITHUB_TOKEN` で、Dependabot の PR のブランチに、過去の本物の Dependabot のコミットを force push します。`GITHUB_TOKEN` の push は workflow を起こさないので、人を actor とする新しい実行ができません。その SHA には、元の PR で Dependabot が起こした成功の実行だけが残り、前の見方では通ってしまいます。入る中身は本物の Dependabot の patch ですが、人が閉じた更新を、人の判断で入れ直せます。
+条件 4 は、検証の途中で足しました。足す前は、人が Dependabot のコミットに戻した PR #34 が自動マージされました（14:34 に kazufusa が戻し、14:36 にマージ）。入った内容は Dependabot が作ったものですが、過去の更新を人の判断で入れ直せる状態でした。足したあとは、同じ操作が弾かれました（「悪用への備え」の表の 3 行目）。
 
-直して、CI の実行を、その PR 自身のブランチのものだけに絞りました（`head_branch` と `head_repository` で選ぶ）。実物で確かめた前後の違いは、次のとおりです。本物の Dependabot のコミット（開いている [PR #80](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/80) の head）で見ました。
+作り替える前は、head のコミットで動いた CI の実行の actor で、push したアカウントを確かめていました。
+この見方には穴がありました。書き込み権限のある人が、自分のブランチに workflow を置いたとします。その workflow の `GITHUB_TOKEN` で、Dependabot の PR のブランチに、過去の本物の Dependabot のコミットを force push します。
+`GITHUB_TOKEN` の push は workflow を起こさないので、人を actor とする CI の実行ができません。過去の実行の actor（Dependabot）だけが残り、判定を通りえました。
+そこで、CI の実行を、その PR 自身のブランチのものに絞っていました。それでも、同じブランチの過去の head に戻す形は残っていました。
 
-- 前（ブランチで絞らない）: その SHA の実行の actor は `["dependabot[bot]"]`。どの PR のブランチに据えても通る。
-- 後、その SHA 自身のブランチに絞る: `["dependabot[bot]"]`。本物の PR は、今までどおり通る（実物の自動マージ [PR #108](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/108)、[PR #109](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/109) で確かめた）。
-- 後、別のブランチに絞る: `[]`。別の PR のブランチに据えられた SHA は、push したアカウントを確かめられず、人に回る。
-
-この絞り込みで塞がる形と、残る形は、次のとおりです。
-
-塞がるのは、別のブランチ（別の PR）にあった過去の Dependabot のコミットを、この PR のブランチに据える形です。その SHA には、このブランチでの CI の実行が無いので、push したアカウントを確かめられず、人に回ります。
-
-残るのは、同じブランチの過去の head に、人が戻す形です。過去の head は、Dependabot が前に push し、CI が通ったコミットです。その SHA には、このブランチで Dependabot が起こした実行が残るので、判定を通りえます。入りうるのは、Dependabot が同じブランチに前に push した、CI の通ったコミットに限られます。人が書いた変更は入りません。依存ごとの PR のブランチ名にはバージョンが入るので、同じブランチの過去の head は、同じ更新を古い main の上に作ったものです。中身は Dependabot が作った同じ patch で、マージキューが最新の main と合わせて CI を動かし直します。まとめた PR（vitest の群）だけは、ブランチ名にバージョンが入らないので、過去の head が別のバージョンの組になりえます。残る形の害は小さいと判断し、さらに仕組みで塞ぐことはしていません。
-
-攻撃そのもの（人のブランチの workflow から force push する）は、実物では流していません。再現には main へ攻撃用の workflow を置く必要があり、それを避けたためです。代わりに、判定の分かれ目（CI の実行の絞り込み）を、直す前と後の判定に実物のデータを当てて確かめました。
+今は、workflow を起こしたイベントのアカウント（`github.actor`）で確かめます。
+同じ force push では、`GITHUB_TOKEN` の push なので、この workflow も動きません。新しい承認は付きません。
+App の前の承認は、ruleset `main` の `dismiss_stale_reviews_on_push` で消えます。`main` は最後の push のあとの承認も求めるので、PR はマージされずに止まる作りです。
+人が自分のアカウントで push した場合は、workflow が動き、`github.actor` が人になるので、予約を外して人に回します。
+どちらの流れも、実物では確かめていません。攻撃そのもの（人のブランチの workflow から force push する）を流すには、main へ攻撃用の workflow を置く必要があるためです。
 
 ## 鍵の扱い
 
@@ -204,9 +232,9 @@ App がしないことは次のとおりです。
 | 項目 | 内容 | 確かめたか |
 |---|---|---|
 | 鍵の作り直し | 担当者の交代のときと、漏れの疑いがあるときに行う。定期の周期は情報システム部門のほかの鍵の決まりに合わせる。この鍵には期限が無く、周期を決める技術上の根拠は無い。手順は github-app.md の「鍵の作り直し」 | 試していない |
-| 一時的に止める | リポジトリの workflow `dependabot-merge` を無効にする。または secret を消す。workflow の無効化は、書き込み権限のある人ができる | workflow の無効化と再開は行った。無効の間、振り分けは起動しなかった。secret を消す方法は試していない |
+| 一時的に止める | リポジトリの workflow `dependabot-merge` を無効にする。または secret を消す。workflow の無効化は、書き込み権限のある人ができる。予約済みの PR は、CI が通るとマージされるので、`gh pr merge <番号> --disable-auto` で予約を外す | workflow の無効化と再開は、作り替える前の workflow で行った。無効の間、workflow は起動しなかった。予約を外す操作と、secret を消す方法は試していない |
 | 完全に外す | 組織の設定で App を Uninstall し、environment の変数と secret を消す | 試していない |
-| 記録の追い方 | PR の画面に、App の承認、`automerge` ラベル、キューへの投入、マージが、時刻と操作したアカウントつきで残る。判定の理由は workflow `dependabot-merge` の実行ログに残る | 試した。「悪用への備え」の表の各 PR の経過がその例 |
+| 記録の追い方 | PR の画面に、App の承認、`automerge` ラベル、auto-merge の予約、キューへの投入、マージが、時刻と操作したアカウントつきで残る。判定の理由は workflow `dependabot-merge` の `triage` の job のログに残る | 作り替える前の仕組みで試した。「悪用への備え」の表の各 PR の経過がその例。今の仕組みでは未確認 |
 | 組織の監査ログ | App の作成、install、ruleset の変更が残るはず | 見ていない。検証用の組織は Free プランで、監査ログの API は 404 を返した。画面は確かめていない |
 
 ## 鍵が漏れたときにできること
@@ -308,8 +336,11 @@ CISA の SBOM の種類の考え方では、ビルドの時点で作る SBOM（B
 - 配布元で悪意のある patch が公開され、cooldown の日数を過ぎても発覚せず、CI も通ると、自動で入ります。cooldown は発覚までの時間を取るもので、防ぐものではありません
 - セキュリティアップデートの patch は、cooldown なしで自動で入ります。GitHub の脆弱性のデータベース（GitHub Advisory Database）に登録された修正が対象です。この登録は歯止めにはなりません。パッケージの管理者は自分のリポジトリからセキュリティアドバイザリを出せます。乗っ取った人も同じことができます。公開した直後の悪意のあるバージョンを「修正」として登録すると、cooldown なしで Dependabot の PR が出ます。入るための条件（CI が通る、patch で、ロックファイルだけが変わる）は残りますが、cooldown による猶予はありません。要件では、セキュリティアップデートに cooldown を置かないと決めています。この危険を受け入れたうえでの判断です
 - Python と Node のセキュリティアップデートは、外部の公開情報（nodejs.org、OSV、python/cpython）で見分けます。情報が誤っていると、通常のバージョンを待たずに PR にするか、修正のバージョンを見逃します。待たずに出た PR のマージには、コード所有者のレビューが要ります。見逃したバージョンは、PR になりません。2026-12-11 の決定で、ランタイムの PR をセキュリティの修正を含むものだけにし、Dependabot に Python と Node を無視させたためです。それまでは、7 日後に Dependabot が通常の更新として出していました。今は、人が時々、公式のリリースの知らせと照らして補います（[manual.md](manual.md) の「ランタイムのセキュリティリリースの照らし合わせ」）
-- 人が出した PR は、人の操作では、コード所有者の承認なしに通りません。通せるのは App だけです。振り分けの判定が対象にするのは、ロックファイルだけを変える Dependabot の PR です。この経路が開くのは、鍵が漏れたときか、判定に誤りがあるときです。開いたときはロックファイル以外の変更も通ります
-- 判定の workflow は、GitHub が配る部品（`actions/checkout`）を 1 つ使います。動かすコミットは、workflow のロックファイル（`.github/workflows/actions.lock`）で固定しています
+- 人が出した PR は、人の操作では、コード所有者の承認なしに通りません。通せるのは App だけです。`dependabot-merge` の workflow の判定が対象にするのは、ロックファイルだけを変える Dependabot の PR です。この経路が開くのは、鍵が漏れたときか、判定に誤りがあるときです。開いたときはロックファイル以外の変更も通ります
+- `dependabot-merge` の workflow は、リポジトリの外の action を 3 つ使います。動かすコミットは、どれも workflow のロックファイル（`.github/workflows/actions.lock`）で固定しています。action の更新は、人がレビューします
+  - `actions/create-github-app-token`（GitHub 公式）。鍵を持つ `merge` の job で、鍵を受け取ってトークンを作ります。この action に悪意のある変更が入ると、鍵が漏れえます
+  - `dependabot/fetch-metadata`（Dependabot が公開）。鍵を持たない `triage` の job で、更新の種別を読み、署名を確かめます。この action が誤ると、自動マージの対象を取り違えます
+  - `actions/checkout`（GitHub 公式）。鍵を持たない `limit` の job で、main を取り出します
 - 必須のチェック `all-green` は、発行元を GitHub Actions（integration_id 15368）に固定しています。別の発行元（App や、人が貼る commit status）が同じ名前のチェックを立てても、必須のチェックとしては数えません。ただし、書き込み権限のある人は、自分のブランチに置いた workflow から、`all-green` という名前のチェックを作れます。発行元は、同じ GitHub Actions になります。これは塞ぎきれません。書き込み権限を絞ることが対策です。この固定を入れたあと、ふつうの自動マージが今までどおりマージキューを通ることを、実物で確かめました（[PR #108](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/108)）
 - ベースイメージのダイジェストは、固定していません。同じタグのまま中身が作り直されると、記録なしに、次のビルドでその変化が入ります。だから、SBOM と来歴は、リリースのたびに作り直します。固定しないのには、理由があります。Dependabot には、同じタグのダイジェストだけの更新を止める試験的な切り替えがあります（dependabot-core の #15103）。これが有効になると、ベースイメージの修正が知らせなしに届かなくなります。GitHub の脆弱性のデータベースは、ベースイメージの OS のパッケージ（Debian の `openssl` など）を扱いません。そこは、リリースの SBOM で調べます（「リリースの記録と、監査への答え」）
 - SBOM の supplier（供給元）は NOASSERTION です。スキャナー（syft、npm）が、そこを埋められないためです。埋める仕掛けは作っていません。名前・バージョン・一意の ID・依存関係は載ります
@@ -318,7 +349,7 @@ CISA の SBOM の種類の考え方では、ビルドの時点で作る SBOM（B
 
 悪意のある更新が入ったと分かったときの手順は次のとおりです。
 
-1. 止める。リポジトリの書き込み権限のある人が、workflow `dependabot-merge` を無効にする。組織の所有者は App を止める（Suspend）こともできる。Suspend は試していない
+1. 止める。リポジトリの書き込み権限のある人が、workflow `dependabot-merge` を無効にする。予約済みの PR は、`gh pr merge <番号> --disable-auto` で予約を外す。組織の所有者は App を止める（Suspend）こともできる。Suspend は試していない
 2. 探す。`automerge` ラベルの付いたマージ済みの PR を一覧にする。PR には、更新した依存とバージョン、承認とマージの時刻が残っている
 3. 戻す。その PR を打ち消す PR を出す。人が出す PR なので、通常のレビューを通る
 

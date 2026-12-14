@@ -17,6 +17,8 @@ workflows:
         - 'hashicorp/setup-terraform@v4.0.0'
     '.github/workflows/dependabot-merge.yml':
         - 'actions/checkout@v6.0.3'
+        - 'actions/create-github-app-token@v3.4.0'
+        - 'dependabot/fetch-metadata@v3.1.0'
     '.github/workflows/dependabot-stats.yml':
         - 'actions/checkout@v6.0.3'
     '.github/workflows/release.yml':
@@ -58,6 +60,11 @@ dependencies:
         commit: 'sha1-df4cb1c069e1874edd31b4311f1884172cec0e10'
         owner_id: 44036562
         repo_id: 197814629
+    'actions/create-github-app-token@v3.4.0':
+        ref: 'v3.4.0'
+        commit: 'sha1-f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc'
+        owner_id: 44036562
+        repo_id: 642580244
     'actions/setup-node@v7.0.0':
         ref: 'v7.0.0'
         commit: 'sha1-820762786026740c76f36085b0efc47a31fe5020'
@@ -73,6 +80,11 @@ dependencies:
         commit: 'sha1-07a047e608db84b3d8c06cd9a7c7dcc9c355c18e'
         owner_id: 115962839
         repo_id: 846733598
+    'dependabot/fetch-metadata@v3.1.0':
+        ref: 'v3.1.0'
+        commit: 'sha1-25dd0e34f4fe68f24cc83900b1fe3fe149efef98'
+        owner_id: 27347476
+        repo_id: 371068214
     'hashicorp/setup-terraform@v4.0.0':
         ref: 'v4.0.0'
         commit: 'sha1-5e8dbf3c6d9deaf4193ca7a8fb23f2ac83bb6c85'

@@ -16,7 +16,7 @@ import re
 import sys
 from pathlib import Path
 
-from dependabot_merge import gh
+from dependabot_pr import gh
 
 CONFIG = Path(__file__).resolve().parents[2] / ".github" / "dependabot.yml"
 TITLE = "Dependabot の PR が上限に近づいています"

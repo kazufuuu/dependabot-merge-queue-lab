@@ -4,7 +4,7 @@ from unittest import mock
 
 import dependabot_stats
 from dependabot_stats import PAGE, bot_logins, collect, kind_of, render, work_of
-from test_dependabot_merge import dep, message
+from test_dependabot_pr import dep, message
 
 BOTS = {"dependabot", "github-actions", "automerge-app"}
 
