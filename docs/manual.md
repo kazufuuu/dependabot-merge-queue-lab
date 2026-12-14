@@ -61,7 +61,7 @@ Dependabot 用の Dockerfile（`dependabot/Dockerfile`）にも、Python、Node�
 
 | 更新 | 変わるファイル | 起きること | メンバーがすること |
 |---|---|---|---|
-| ライブラリの patch で、ロックファイルだけが変わる | ロックファイル（`uv.lock`、`api/uv.lock`、`web/package-lock.json`、`infra/.terraform.lock.hcl`） | PR の CI が動き出した時点で `automerge` ラベルが付く。テストが通ると main に入る（作り替える前の仕組みでは、PR から 2〜3 分） | 何もしない |
+| ライブラリの patch で、ロックファイルだけが変わる | ロックファイル（`uv.lock`、`api/uv.lock`、`web/package-lock.json`、`infra/.terraform.lock.hcl`） | PR の CI が動き出した時点で `automerge` ラベルが付く。テストが通ると main に入る（[PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162) では、PR から約 2 分） | 何もしない |
 | ライブラリの patch で、テストが落ちた | ロックファイル | マージされず、`automerge` ラベルのまま開いて残る。ラベルもコメントも付かない | 一覧で見つけ、直すか閉じる（「テストが落ちた更新」の節） |
 | ライブラリの minor、major | 範囲の中ならロックファイルだけ。範囲を超えると、`pyproject.toml`、`package.json`、`infra/versions.tf` も変わる | `needs-review` ラベルが付く | レビューする |
 | Terraform 本体 | `infra/versions.tf`。Dependabot 用の Dockerfile も一緒に変わる | `needs-review` ラベルが付く。patch、minor、major の全部の PR が出る | レビューする |

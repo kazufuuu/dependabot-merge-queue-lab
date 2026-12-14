@@ -120,7 +120,7 @@ settings.py は、組織の設定の値を JSON で渡します。`gh api` に `
 
 このリポジトリで確かめた結果は、[app-request.md](app-request.md) に実行の URL つきで書いています。
 
-- patch の更新で、ロックファイルだけを変える Dependabot の PR を待ちます。PR の CI が動き出した時点で App が承認し、`automerge` ラベルが付き、auto-merge が予約されます。CI が通ると、マージキューを通ってマージされます。今の仕組み（2026-12-14 から 12-15 に作り替えた）では、まだ確かめていません
+- patch の更新で、ロックファイルだけを変える Dependabot の PR を待ちます。PR の CI が動き出した時点で App が承認し、`automerge` ラベルが付き、auto-merge が予約されます。CI が通ると、マージキューを通ってマージされます。今の仕組みで、実物で確かめました（[PR #162](https://github.com/kazufuuu/dependabot-merge-queue-lab/pull/162)。PR から約 2 分）
 - main 以外のブランチに、`environment: automerge` を指定した job を足します。その job は、ブランチが許可されていないという理由で動きません
 - main 以外のブランチに、`GITHUB_TOKEN` で PR を承認する workflow を足します。承認の API は 422 で失敗します
 
