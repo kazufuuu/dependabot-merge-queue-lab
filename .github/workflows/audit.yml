@@ -32,14 +32,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@v7.0.1
       - name: バージョンを管理場所から読む
         id: versions
         run: python3 .github/scripts/versions.py show >> "$GITHUB_OUTPUT"
       - uses: actions/setup-python@v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@v10.3.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ steps.versions.outputs.uv }}
           enable-cache: true
@@ -50,17 +50,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v6.0.3
+      - uses: actions/checkout@v7.0.1
       - name: バージョンを管理場所から読む
         id: versions
         run: python3 .github/scripts/versions.py show >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@v7.0.0
+      - uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .node-version
       - uses: actions/setup-python@v7.1.0
         with:
           python-version-file: .python-version
-      - uses: astral-sh/setup-uv@v10.3.2
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           version: ${{ steps.versions.outputs.uv }}
           enable-cache: true
